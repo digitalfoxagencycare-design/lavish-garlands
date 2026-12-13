@@ -132,10 +132,16 @@ jobs:
             --quiet
 
       - name: Purge targeted Cloudflare cache URLs
-        if: ${{ vars.CLOUDFLARE_ZONE_ID != '' && secrets.CLOUDFLARE_API_TOKEN != '' }}
+        env:
+          CF_ZONE_ID: ${{ vars.CLOUDFLARE_ZONE_ID }}
+          CF_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
-          curl -fsS -X POST "https://api.cloudflare.com/client/v4/zones/${{ vars.CLOUDFLARE_ZONE_ID }}/purge_cache" \
-            -H "Authorization: Bearer ${{ secrets.CLOUDFLARE_API_TOKEN }}" \
+          if [ -z "$CF_ZONE_ID" ] || [ -z "$CF_API_TOKEN" ]; then
+            echo "Skipping targeted Cloudflare purge because CLOUDFLARE_ZONE_ID or CLOUDFLARE_API_TOKEN is unset."
+            exit 0
+          fi
+          curl -fsS -X POST "https://api.cloudflare.com/client/v4/zones/${CF_ZONE_ID}/purge_cache" \
+            -H "Authorization: Bearer ${CF_API_TOKEN}" \
             -H "Content-Type: application/json" \
             --data '{"files":["https://lavishgarlands.com/","https://lavishgarlands.com/index.html","https://lavishgarlands.com/css/main.css","https://lavishgarlands.com/css/booking.css","https://lavishgarlands.com/js/catalog.js","https://lavishgarlands.com/js/canvas3d.js","https://lavishgarlands.com/js/delivery.js","https://lavishgarlands.com/js/storefront.js","https://lavishgarlands.com/js/booking.js","https://lavishgarlands.com/js/main.js","https://lavishgarlands.com/images/lavish-logo.webp"]}'
 

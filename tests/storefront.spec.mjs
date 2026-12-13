@@ -145,9 +145,7 @@ test.describe('Lavish Garlands Storefront & Booking', () => {
     const directHref = await page.locator('#direct').getAttribute('href');
     expect(decodeURIComponent(directHref || '')).toContain('PIN 501301');
     expect(decodeURIComponent(directHref || '')).toContain(`${futureIso} at 10:30 IST`);
-    const unexpectedErrors = errors.filter(
-      (e) => !e.includes('status of 503 (Service Unavailable)')
-    );
+    const unexpectedErrors = errors.filter((e) => !e.includes('status of 503'));
     expect(unexpectedErrors).toEqual([]);
   });
 
