@@ -1,0 +1,12 @@
+node_modules/
+package-lock.json
+test-results/
+playwright-report/
+blob-report/
+dist/images/
+*.png
+*.webp
+*.ico
+*.jpeg
+*.jpg
+*.svg
