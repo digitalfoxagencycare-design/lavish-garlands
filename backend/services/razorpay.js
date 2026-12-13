@@ -226,20 +226,35 @@ export function payments(api, { db, order, env, sandbox, post }) {
       await audit(r, user, 'refund.requested', row.orderNumber);
       return r.save('Order', { ...row, refundState: 'pending' });
     });
-    const result =
-      mock || o.paymentMode === 'COD'
-        ? {
-            id: 'local_' + o._id,
-            status: 'processed',
-            payment_id: o.razorpayPaymentId,
-            currency: 'INR',
-            amount: amount(o),
-          }
-        : await request(
-            'payments/' + o.razorpayPaymentId + '/refund',
-            { amount: amount(o), receipt: o.orderNumber },
-            { 'X-Refund-Idempotency': 'refund-' + o._id }
-          );
+    let result;
+    try {
+      result =
+        mock || o.paymentMode === 'COD'
+          ? {
+              id: 'local_' + o._id,
+              status: 'processed',
+              payment_id: o.razorpayPaymentId,
+              currency: 'INR',
+              amount: amount(o),
+            }
+          : await request(
+              'payments/' + o.razorpayPaymentId + '/refund',
+              { amount: amount(o), receipt: o.orderNumber },
+              { 'X-Refund-Idempotency': 'refund-' + o._id }
+            );
+    } catch (error) {
+      // The gateway call uses a stable idempotency key, so releasing the lock allows a safe retry.
+      await db.run(async (r) => {
+        const row = await order(r, user, o._id);
+        if (row.refundState === 'pending' && !row.refundId && row.paymentStatus === 'paid') {
+          const rest = { ...row };
+          delete rest.refundState;
+          await audit(r, user, 'refund.failed', row.orderNumber);
+          await r.save('Order', rest);
+        }
+      });
+      throw error;
+    }
     return db.run(async (r) => {
       const row = await order(r, user, o._id);
       if (row.paymentStatus === 'refunded') return row;
