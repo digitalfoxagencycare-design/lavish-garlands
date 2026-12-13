@@ -86,59 +86,28 @@ dialog[open] {
   padding-right: calc(16px + var(--right));
   max-height: 100dvh;
 }
-#drawer .lg-top,
-.lg-admin .lg-top {
+#drawer .lg-top {
   top: var(--top);
 }
 .lg-admin {
   padding-bottom: calc(20px + var(--bottom));
 }
-.lg-admin main {
-  width: 100%;
-  max-width: 1480px;
-  box-sizing: border-box;
-  padding: 0 clamp(12px, 3vw, 40px);
+.lg-admin .lg-side {
+  top: var(--top);
+  height: calc(100dvh - var(--top));
 }
-.lg-admin .lg-top {
-  gap: 8px;
-  flex-wrap: wrap;
+.lg-admin .lg-bar {
+  top: var(--top);
 }
-.lg-admin .lg-top img {
-  width: clamp(90px, 24vw, 140px);
-}
-.lg-admin .lg-box,
-.lg-admin .lg-kpi > * {
-  min-width: 0;
-}
-.lg-admin .lg-kpi {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
-}
-.lg-admin .lg-list {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 350px), 1fr));
-}
-.lg-admin button,
-.lg-admin input,
-.lg-admin select {
-  min-height: 46px;
-  max-width: 100%;
-}
-.lg-admin .lg-box button {
-  margin-block: 4px;
-}
-.lg-admin .lg-chips {
-  scrollbar-width: thin;
-}
-@media (min-width: 850px) and (orientation: landscape) {
-  .lg-admin .lg-chips {
-    position: sticky;
-    top: calc(74px + var(--top));
-    background: #fbf7f2;
-    z-index: 2;
+@media (max-width: 899px) {
+  .lg-admin .lg-side {
+    top: auto;
+    height: auto;
+    padding-bottom: calc(6px + var(--bottom));
+    padding-left: calc(8px + var(--left));
+    padding-right: calc(8px + var(--right));
   }
-  .lg-admin form#product {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 12px 20px;
-    max-width: 1024px;
+  .lg-admin #feedback-admin:not(:empty) {
+    bottom: calc(96px + var(--bottom));
   }
 }

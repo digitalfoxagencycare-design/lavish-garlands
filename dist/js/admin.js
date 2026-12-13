@@ -21,6 +21,67 @@ import {
 const root = el('#workspace'),
   msg = el('#feedback-admin');
 const pages = ['Dashboard', 'Orders', 'Products', 'Customers', 'Settings'];
+const icons = {
+  Dashboard: 'M4 4h7v7H4zM13 4h7v5h-7zM13 11h7v9h-7zM4 13h7v7H4z',
+  Orders: 'M5 7h14l-1 13H6L5 7Zm4 0V6a3 3 0 0 1 6 0v1',
+  Products: 'M12 3c2 3 5 4 5 8a5 5 0 0 1-10 0c0-4 3-5 5-8ZM12 16v5M8 21h8',
+  Customers:
+    'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7ZM2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 6.5M18 14a6 6 0 0 1 3.5 6',
+  Settings: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4v6M9 14v6',
+  Plus: 'M12 5v14M5 12h14',
+  Edit: 'M4 20h4L19 9l-4-4L4 16v4ZM13 7l4 4',
+  Off: 'M12 3v9M6.5 6.5a8 8 0 1 0 11 0',
+  Open: 'M7 17 17 7M9 7h8v8',
+  Chat: 'M4 5h16v11H9l-5 4V5Z',
+};
+const icon = (name) =>
+  '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="' +
+  icons[name] +
+  '"/></svg>';
+const ibtn = (label, action, cls = '', glyph = '') =>
+  '<button type="button" class="' +
+  cls +
+  '" data-do="' +
+  esc(action) +
+  '">' +
+  (glyph ? icon(glyph) : '') +
+  esc(label) +
+  '</button>';
+const digits = (v) => {
+  const d = String(v ?? '').replace(/\D/g, '');
+  return d.length === 10 ? '91' + d : d;
+};
+const wa = (phone, text, label = 'WhatsApp') =>
+  '<a class="lg-btn lg-wa" target="_blank" rel="noopener noreferrer" href="https://wa.me/' +
+  digits(phone) +
+  '?text=' +
+  encodeURIComponent(text) +
+  '">' +
+  icon('Chat') +
+  esc(label) +
+  '</a>';
+const IST = { timeZone: 'Asia/Kolkata' };
+const day = (d) => new Date(d).toLocaleDateString('en-CA', IST);
+const stateClass = {
+  placed: 'new',
+  confirmed: 'info',
+  crafting: 'gold',
+  out_for_delivery: 'info',
+  delivered: 'ok',
+  cancelled: 'bad',
+};
+const pill = (label, cls = '') => '<span class="lg-pill lg-' + cls + '">' + esc(label) + '</span>';
+const statusPill = (s) => pill(title(s), stateClass[s] || 'new');
+const payPill = (o) =>
+  o.paymentStatus === 'paid'
+    ? pill('Paid', 'ok')
+    : o.paymentStatus === 'refunded'
+      ? pill('Refunded', 'bad')
+      : o.paymentStatus === 'failed'
+        ? pill('Failed', 'bad')
+        : o.paymentMode === 'COD'
+          ? pill('COD', 'gold')
+          : pill('Pending', 'warn');
 const slots = ['Morning 6-9 AM', 'Midday 9 AM-1 PM', 'Afternoon 1-5 PM', 'Evening 5-9 PM'];
 const csv = (v) =>
   v
@@ -30,46 +91,87 @@ const csv = (v) =>
 let page,
   config,
   products = [],
+  orderRows = [],
+  customerRows = [],
   filters = '',
+  search = '',
+  productQuery = '',
+  productCategory = '',
   busy = false;
 const get = (path) => api('admin/' + path);
 function login() {
   sessionStorage.removeItem(key);
   el('#logout').hidden = true;
+  el('#nav').innerHTML = '';
+  el('#bar-title').textContent = 'Sign in';
+  document.body.classList.remove('lg-authed');
   root.innerHTML =
     '<div class="lg-login"><h1>Florist sign in</h1><p>Manage orders, arrangements and delivery.</p>' +
     loginForm() +
     '</div>';
 }
-function shell(content) {
+function shell(content, subtitle = '') {
   el('#logout').hidden = false;
+  document.body.classList.add('lg-authed');
+  el('#bar-title').textContent = page;
+  el('#nav').innerHTML = pages
+    .map(
+      (p) =>
+        '<button type="button" data-do="' +
+        p +
+        '"' +
+        (p === page ? ' aria-current="page"' : '') +
+        '>' +
+        icon(p) +
+        '<span>' +
+        p +
+        '</span></button>'
+    )
+    .join('');
   root.innerHTML =
-    '<div class="lg-chips">' +
-    pages.map((p) => button(p, p, p === page ? 'lg-selected' : '')).join('') +
-    '</div><h2>' +
+    '<div class="lg-head"><h2>' +
     esc(page) +
     '</h2>' +
+    (subtitle ? '<p>' + esc(subtitle) + '</p>' : '') +
+    '</div>' +
     content;
+  scrollTo(0, 0);
 }
-async function integrations() {
+const modeLabel = {
+  live: ['Live', 'ok'],
+  test: ['Test mode', 'ok'],
+  sandbox: ['Sandbox', 'warn'],
+  mock: ['Sandbox', 'warn'],
+  disabled: ['Not configured', 'warn'],
+};
+const connection = (v) => modeLabel[v] || modeLabel.disabled;
+async function integrations(compact = false) {
   const states = await get('integrations');
   return (
-    '<section class="lg-box"><h3>Courier &amp; Payment Settings</h3><small>Credential configuration · availability checked at request time</small><div class="lg-quotes">' +
+    '<section class="lg-box lg-card-gold"><h3>Courier &amp; Payment Settings</h3><small>' +
+    (compact
+      ? 'Razorpay and courier readiness'
+      : 'Credential configuration · availability checked at request time') +
+    '</small><div class="' +
+    (compact ? 'lg-ready' : 'lg-quotes') +
+    '">' +
     Object.entries(states)
-      .map(
-        ([k, v]) =>
+      .map(([k, v]) => {
+        const [label, cls] = connection(v);
+        return (
           '<div><b>' +
           esc(title(k)) +
           '</b><br>' +
-          {
-            live: 'Connected · Live',
-            test: 'Connected · Test',
-            sandbox: 'Sandbox Mode',
-            mock: 'Sandbox Mode',
-            disabled: 'Not configured',
-          }[v] +
+          (v === 'live' || v === 'test'
+            ? 'Connected · ' + (v === 'live' ? 'Live' : 'Test')
+            : v === 'sandbox' || v === 'mock'
+              ? 'Sandbox Mode'
+              : 'Not configured') +
+          '<br>' +
+          pill(label, cls) +
           '</div>'
-      )
+        );
+      })
       .join('') +
     '</div></section>'
   );
@@ -158,29 +260,28 @@ function orderCard(o) {
   const i = stages.indexOf(o.orderStatus),
     next = i < 0 ? null : stages[i + 1];
   return (
-    '<div class="lg-box"><small>' +
+    '<article class="lg-box lg-order"><div class="lg-order-head"><div><small>' +
     esc(o.orderNumber) +
     '</small><h3>' +
-    title(o.orderStatus) +
-    '</h3><b>' +
     esc(o.customerName) +
-    ' · ' +
+    '</h3><span class="lg-phone">' +
     esc(o.customerPhone) +
-    '</b><p>' +
-    formatAddress(o.deliveryAddress) +
-    '</p><b>' +
+    '</span></div>' +
+    statusPill(o.orderStatus) +
+    '</div><div class="lg-tags"><span class="lg-slot">' +
     esc(o.deliveryDate) +
     ' · ' +
     esc(o.deliverySlot) +
-    '</b>' +
-    lines(o) +
-    '<p>' +
+    '</span>' +
+    payPill(o) +
+    (o.paymentMode === 'COD' ? '' : '<span class="lg-mode">' + esc(o.paymentMode) + '</span>') +
+    '<strong class="lg-amount">' +
     money(o.total) +
-    ' · ' +
-    o.paymentMode +
-    ' · ' +
-    o.paymentStatus +
-    '</p><details><summary>Status history</summary>' +
+    '</strong></div><p class="lg-address">' +
+    formatAddress(o.deliveryAddress) +
+    '</p>' +
+    lines(o) +
+    '<details><summary>Status history</summary>' +
     o.statusHistory
       .map(
         (h) =>
@@ -191,7 +292,7 @@ function orderCard(o) {
           '</p>'
       )
       .join('') +
-    '</details>' +
+    '</details><div class="lg-actions">' +
     (next &&
     i !== 2 &&
     (!o.courierMode || o.courierMode === 'self') &&
@@ -205,22 +306,119 @@ function orderCard(o) {
         )
       : '') +
     (i >= 0 && i < 3 && !o.razorpayOrderId && !o.dispatchPending
-      ? button('Cancel', 'advance:' + o._id + ':cancelled')
+      ? button('Cancel', 'advance:' + o._id + ':cancelled', 'lg-quiet')
       : '') +
+    wa(
+      o.customerPhone,
+      'Hello ' + o.customerName + ', an update on your Lavish Garlands order ' + o.orderNumber + '.'
+    ) +
+    '</div>' +
     ridePanel(o) +
-    '</div>'
+    '</article>'
   );
 }
 const cards = (rows) =>
   '<div class="lg-list">' +
-  (rows.length ? rows.map(orderCard).join('') : '<p>No matching orders.</p>') +
+  (rows.length
+    ? rows.map(orderCard).join('')
+    : empty('No matching orders', 'Try another status, date or search.')) +
   '</div>';
+const empty = (head, text, action = '') =>
+  '<div class="lg-empty"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="' +
+  icons.Products +
+  '"/></svg><h3>' +
+  esc(head) +
+  '</h3><p>' +
+  esc(text) +
+  '</p>' +
+  action +
+  '</div>';
+const pendingStates = ['placed', 'confirmed', 'crafting'];
+const orderMatches = (o) =>
+  !search ||
+  [o.orderNumber, o.customerPhone, o.customerName].some((v) =>
+    String(v).toLowerCase().includes(search.toLowerCase())
+  );
+function visibleOrders() {
+  const f = new URLSearchParams(filters);
+  return orderRows.filter(
+    (o) =>
+      orderMatches(o) && (f.get('status') !== 'pending' || pendingStates.includes(o.orderStatus))
+  );
+}
+function chart(rows) {
+  const days = [...Array(7)].map((_, n) => day(Date.now() - (6 - n) * 86400000));
+  const data = days.map((d) => {
+    const today = rows.filter((o) => day(o.createdAt) === d);
+    return {
+      d,
+      n: today.length,
+      r: today.filter((o) => o.paymentStatus === 'paid').reduce((a, o) => a + o.total, 0),
+    };
+  });
+  const maxN = Math.max(1, ...data.map((x) => x.n)),
+    maxR = Math.max(1, ...data.map((x) => x.r));
+  const x = (n) => 30 + n * 56;
+  return (
+    '<svg class="lg-chart" viewBox="0 0 420 170" role="img" aria-label="Orders and paid revenue, last 7 days">' +
+    [0, 1, 2, 3]
+      .map((n) => '<line x1="20" x2="410" y1="' + (20 + n * 35) + '" y2="' + (20 + n * 35) + '"/>')
+      .join('') +
+    data
+      .map(
+        (v, n) =>
+          '<rect x="' +
+          (x(n) - 12) +
+          '" width="24" rx="5" y="' +
+          (125 - (v.n / maxN) * 100) +
+          '" height="' +
+          (v.n / maxN) * 100 +
+          '"><title>' +
+          v.d +
+          ': ' +
+          v.n +
+          ' orders</title></rect><text x="' +
+          x(n) +
+          '" y="148">' +
+          v.d.slice(8) +
+          '</text>'
+      )
+      .join('') +
+    '<polyline points="' +
+    data.map((v, n) => x(n) + ',' + (125 - (v.r / maxR) * 100)).join(' ') +
+    '"/>' +
+    data
+      .map(
+        (v, n) =>
+          '<circle r="4" cx="' +
+          x(n) +
+          '" cy="' +
+          (125 - (v.r / maxR) * 100) +
+          '"><title>' +
+          v.d +
+          ': ' +
+          money(v.r) +
+          '</title></circle>'
+      )
+      .join('') +
+    '</svg><div class="lg-legend"><span><i></i>Orders</span><span><i class="gold"></i>Paid revenue</span></div>'
+  );
+}
+const kpiIcons = {
+  'Today’s orders': icons.Orders,
+  'Today’s revenue': 'M7 5h10M7 9h10M7 5c5 0 5 8 0 8h-1l7 6',
+  'Pending crafting': icons.Products,
+  'Out for delivery':
+    'M3 7h11v9H3zM14 10h4l3 3v3h-7M7 19a1.5 1.5 0 1 0 0-.1M17 19a1.5 1.5 0 1 0 0-.1',
+  Delivered: 'M5 12l4 4 10-10',
+};
 async function view(p) {
   page = p;
   if (p === 'Dashboard') {
-    const d = await get('dashboard');
+    const [d, rows] = await Promise.all([get('dashboard'), get('orders')]);
+    orderRows = rows.reverse();
     shell(
-      '<p>Today in Hyderabad · Revenue includes collected payments for today’s orders.</p><div class="lg-kpi">' +
+      '<div class="lg-kpi">' +
         [
           ['Today’s orders', d.todayOrders],
           ['Today’s revenue', money(d.todayRevenue)],
@@ -228,82 +426,133 @@ async function view(p) {
           ['Out for delivery', d.outForDelivery],
           ['Delivered', d.delivered],
         ]
-          .map(([k, v]) => '<div class="lg-box">' + k + '<strong>' + v + '</strong></div>')
+          .map(
+            ([k, v]) =>
+              '<div class="lg-box lg-stat"><span class="lg-badge"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="' +
+              kpiIcons[k] +
+              '"/></svg></span><span class="lg-stat-label">' +
+              k +
+              '</span><strong>' +
+              v +
+              '</strong></div>'
+          )
           .join('') +
+        '</div><div class="lg-two"><div class="lg-col"><section class="lg-box lg-card-gold"><div class="lg-row"><h3>Recent orders</h3>' +
+        ibtn('All orders', 'Orders', 'lg-quiet') +
         '</div>' +
-        (await integrations()) +
-        '<h3>Recent orders</h3>' +
-        cards((await get('orders')).reverse().slice(0, 6))
+        (orderRows.length
+          ? orderRows
+              .slice(0, 6)
+              .map(
+                (o) =>
+                  '<div class="lg-feed"><div><b>' +
+                  esc(o.orderNumber) +
+                  '</b><small>' +
+                  esc(o.customerName) +
+                  ' · ' +
+                  esc(o.deliveryDate) +
+                  '</small></div>' +
+                  statusPill(o.orderStatus) +
+                  ibtn('Dispatch / track', 'open:' + o.orderNumber, 'lg-quiet', 'Open') +
+                  '</div>'
+              )
+              .join('')
+          : empty('No orders yet', 'New orders appear here the moment customers check out.')) +
+        '</section><section class="lg-box lg-card-gold"><h3>Orders &amp; revenue · last 7 days</h3>' +
+        chart(orderRows) +
+        '</section></div><div class="lg-col"><section class="lg-box lg-card-gold"><h3>Quick actions</h3><div class="lg-quick">' +
+        ibtn('+ Add Garland', 'edit', 'lg-primary') +
+        ibtn('View Pending Orders', 'pending', '') +
+        ibtn('Courier & Payment Status', 'Settings', '') +
+        ibtn('Store Settings', 'Settings', '') +
+        '</div></section>' +
+        (await integrations(true)) +
+        '</div></div>',
+      'Today in Hyderabad · Revenue includes collected payments for today’s orders.'
     );
   }
   if (p === 'Orders') {
     const f = new URLSearchParams(filters);
+    const server = new URLSearchParams(filters);
+    if (server.get('status') === 'pending') server.delete('status');
+    orderRows = (await get('orders' + (server.size ? '?' + server : ''))).reverse();
     shell(
-      '<form id="filter"><label>Status<select name="status"><option value="">Every status</option>' +
+      '<form id="filter" class="lg-filter"><label>Status<select name="status"><option value="">Every status</option><option value="pending"' +
+        (f.get('status') === 'pending' ? ' selected' : '') +
+        '>Pending crafting</option>' +
         options([...stages, 'cancelled'], f.get('status')) +
         '</select></label>' +
         input('date', 'Delivery date', f.get('date'), 'type="date"') +
-        '<button>Apply filters</button></form>' +
-        cards((await get('orders' + filters)).reverse())
+        '<label>Search<input type="search" id="order-search" name="q" placeholder="Order # or phone" autocomplete="off" value="' +
+        esc(search) +
+        '"></label><button class="lg-primary">Apply Filters</button></form><div id="results">' +
+        cards(visibleOrders()) +
+        '</div>',
+      'Track, dispatch and refund every order.'
     );
   }
   if (p === 'Products') {
     products = await get('products');
     shell(
-      button('Add product', 'edit', 'lg-primary') +
-        '<div class="lg-list">' +
-        products
+      '<div class="lg-toolbar"><input type="search" id="product-search" aria-label="Search garlands" placeholder="Search garlands..." autocomplete="off" value="' +
+        esc(productQuery) +
+        '"><select id="product-category" aria-label="Category filter"><option value="">All categories</option>' +
+        (config?.categories || [])
           .map(
-            (v) =>
-              '<div class="lg-box"><img crossorigin="anonymous" class="lg-thumb" alt="" src="' +
-              esc(imageUrl(v.images[0])) +
-              '"><h3>' +
-              esc(v.name) +
-              '</h3><p>' +
-              esc(v.category) +
-              ' · ' +
-              money(v.price) +
-              ' · ' +
-              (v.isActive ? 'Active' : 'Inactive') +
-              '</p>' +
-              button('Edit', 'edit:' + v._id) +
-              button(v.isActive ? 'Deactivate' : 'Reactivate', 'toggle:' + v._id) +
-              '</div>'
+            (c) =>
+              '<option value="' +
+              esc(c) +
+              '"' +
+              (c === productCategory ? ' selected' : '') +
+              '>' +
+              esc(c) +
+              '</option>'
           )
           .join('') +
-        '</div>'
+        '</select>' +
+        ibtn('Add product', 'edit', 'lg-primary', 'Plus') +
+        '</div><div id="results">' +
+        productCards() +
+        '</div>',
+      'Garlands shown on the storefront.'
     );
   }
   if (p === 'Customers') {
-    const users = await get('customers');
+    const [users, rows] = await Promise.all([get('customers'), get('orders')]);
+    customerRows = users.map((u) => {
+      const mine = rows.filter((o) => o.customerId === u._id);
+      return {
+        ...u,
+        count: mine.length,
+        spent: mine.filter((o) => o.paymentStatus === 'paid').reduce((a, o) => a + o.total, 0),
+        last: mine
+          .map((o) => o.createdAt)
+          .sort()
+          .at(-1),
+      };
+    });
+    customerQuery = '';
     shell(
-      '<div class="lg-list">' +
-        users
-          .map(
-            (u) =>
-              '<div class="lg-box"><b>' +
-              esc(u.name) +
-              '</b><p>' +
-              esc(u.phone) +
-              ' · ' +
-              esc(u.email) +
-              '</p>' +
-              button('Order history', 'history:' + u._id) +
-              '</div>'
-          )
-          .join('') +
-        '</div>'
+      '<div class="lg-kpi lg-kpi-2"><div class="lg-box lg-stat"><span class="lg-stat-label">Total customers</span><strong>' +
+        customerRows.length +
+        '</strong></div><div class="lg-box lg-stat"><span class="lg-stat-label">Repeat buyers</span><strong>' +
+        customerRows.filter((u) => u.count > 1).length +
+        '</strong></div></div>' +
+        (customerRows.length
+          ? '<div class="lg-toolbar"><input type="search" id="customer-search" aria-label="Search by name or phone" placeholder="Search by name or phone" autocomplete="off"></div>'
+          : '') +
+        '<div id="results">' +
+        customerTable() +
+        '</div>',
+      'Everyone who has ordered from Lavish Garlands.'
     );
   }
   if (p === 'Settings') {
     config = await get('settings');
     shell(
-      (await integrations()) +
-        '<form class="lg-box" id="settings">' +
+      '<div class="lg-settings"><form class="lg-box lg-card-gold lg-form-grid" id="settings">' +
         input('pickupAddress', 'Pickup address', config.pickupAddress) +
         input('whatsapp', 'WhatsApp · country code and number', config.whatsapp) +
-        input('pincodes', 'Serviceable PIN codes, comma separated', config.pincodes.join(', ')) +
-        input('categories', 'Categories, comma separated', config.categories.join(', ')) +
         input(
           'deliveryFee',
           'Delivery fee (₹)',
@@ -316,6 +565,8 @@ async function view(p) {
           config.freeDeliveryThreshold,
           'type="number" required min="0"'
         ) +
+        input('pincodes', 'Serviceable PIN codes, comma separated', config.pincodes.join(', ')) +
+        input('categories', 'Categories, comma separated', config.categories.join(', ')) +
         '<fieldset><legend>Delivery slots</legend>' +
         slots
           .map(
@@ -329,13 +580,85 @@ async function view(p) {
               '</label>'
           )
           .join('') +
-        '</fieldset><button class="lg-primary">Save settings</button></form>'
+        '</fieldset><div class="lg-savebar"><button class="lg-primary">Save settings</button></div></form><div>' +
+        (await integrations()) +
+        '</div></div>',
+      'Delivery, support and catalogue rules for the storefront.'
     );
   }
 }
+function productCards() {
+  const q = productQuery.toLowerCase();
+  const rows = products.filter(
+    (v) =>
+      (!q ||
+        (v.name + ' ' + v.category + ' ' + (v.tags || []).join(' ')).toLowerCase().includes(q)) &&
+      (!productCategory || v.category === productCategory)
+  );
+  return rows.length
+    ? '<div class="lg-grid">' +
+        rows
+          .map(
+            (v) =>
+              '<article class="lg-box lg-product"><img crossorigin="anonymous" class="lg-thumb" alt="" src="' +
+              esc(imageUrl(v.images[0])) +
+              '"><div class="lg-product-body"><div class="lg-tags">' +
+              pill(v.category, 'gold') +
+              pill(v.isActive ? 'Active' : 'Inactive', v.isActive ? 'ok' : 'warn') +
+              '</div><h3>' +
+              esc(v.name) +
+              '</h3><strong class="lg-amount">' +
+              money(v.price) +
+              '</strong><div class="lg-actions">' +
+              ibtn('Edit', 'edit:' + v._id, '', 'Edit') +
+              ibtn(v.isActive ? 'Deactivate' : 'Reactivate', 'toggle:' + v._id, 'lg-quiet', 'Off') +
+              '</div></div></article>'
+          )
+          .join('') +
+        '</div>'
+    : empty('No garlands found', 'Adjust the search or add a new garland to your catalogue.');
+}
+let customerQuery = '';
+function customerTable() {
+  const q = customerQuery.toLowerCase();
+  const rows = customerRows.filter((u) => !q || (u.name + ' ' + u.phone).toLowerCase().includes(q));
+  if (!customerRows.length)
+    return empty(
+      'No customers yet',
+      'Customers appear here after their first sign-up. Add a few garlands and share your store link on WhatsApp to get started.',
+      ibtn('Add product', 'edit', 'lg-primary', 'Plus')
+    );
+  if (!rows.length) return empty('No matches', 'Check the name or phone number.');
+  return (
+    '<div class="lg-tablewrap"><table class="lg-table"><thead><tr><th>Name</th><th>Phone</th><th>Orders</th><th>Total spent</th><th>Last order</th><th>Actions</th></tr></thead><tbody>' +
+    rows
+      .map(
+        (u) =>
+          '<tr><td data-label="Name"><b>' +
+          esc(u.name) +
+          '</b><small>' +
+          esc(u.email) +
+          '</small></td><td data-label="Phone">' +
+          esc(u.phone) +
+          '</td><td data-label="Orders">' +
+          u.count +
+          '</td><td data-label="Total spent" class="lg-amount">' +
+          money(u.spent) +
+          '</td><td data-label="Last order">' +
+          (u.last ? esc(day(u.last)) : '—') +
+          '</td><td data-label="Actions" class="lg-actions">' +
+          button('Order history', 'history:' + u._id) +
+          wa(u.phone, 'Hello ' + u.name + ', thank you for choosing Lavish Garlands.') +
+          '</td></tr>'
+      )
+      .join('') +
+    '</tbody></table></div>'
+  );
+}
 function edit(v = {}) {
+  page = 'Products';
   shell(
-    '<form class="lg-box" id="product" data-id="' +
+    '<form class="lg-box lg-card-gold lg-form-grid" id="product" data-id="' +
       (v._id || '') +
       '">' +
       input('name', 'Product name', v.name) +
@@ -366,7 +689,8 @@ function edit(v = {}) {
       (mobile
         ? '<label>Take a photo<input type="file" name="camera" accept="image/*" capture="environment"></label>'
         : '') +
-      '<button class="lg-primary">Save product</button></form>'
+      '<div class="lg-savebar"><button class="lg-primary">Save product</button></div></form>',
+    'Photos are optimised on upload.'
   );
 }
 async function compress(file) {
@@ -401,7 +725,9 @@ async function submit(f) {
     return view('Dashboard');
   }
   if (f.id === 'filter') {
-    filters = '?' + new URLSearchParams(b);
+    const { q = '', ...rest } = b;
+    search = q.trim();
+    filters = '?' + new URLSearchParams(Object.entries(rest).filter(([, v]) => v));
     return view('Orders');
   }
   if (f.id === 'settings') {
@@ -447,10 +773,12 @@ async function submit(f) {
     await view('Products');
   }
 }
+let toast;
 async function run(fn) {
   if (busy) return;
   busy = true;
   msg.textContent = '';
+  clearTimeout(toast);
   try {
     await fn();
   } catch (e) {
@@ -458,20 +786,32 @@ async function run(fn) {
     msg.textContent = e.message;
   } finally {
     busy = false;
+    toast = setTimeout(() => (msg.textContent = ''), 8000);
   }
 }
 root.onsubmit = (e) => {
   e.preventDefault();
   run(() => submit(e.target));
 };
-root.onclick = (e) => {
+const onAction = (e) => {
   const action = e.target.closest('[data-do]')?.dataset.do;
   if (!action) return;
   const [op, id, status, mode, fee] = action.split(':');
   run(async () => {
     if (pages.includes(op)) {
       filters = '';
+      search = '';
       await view(op);
+    }
+    if (op === 'pending') {
+      filters = '?status=pending';
+      search = '';
+      await view('Orders');
+    }
+    if (op === 'open') {
+      filters = '';
+      search = id;
+      await view('Orders');
     }
     if (op === 'edit') edit(products.find((x) => x._id === id));
     if (op === 'toggle') {
@@ -524,6 +864,25 @@ root.onclick = (e) => {
       await view(page === 'Dashboard' ? page : 'Orders');
     }
   });
+};
+root.onclick = onAction;
+el('#nav').onclick = onAction;
+root.oninput = (e) => {
+  const out = el('#results');
+  if (!out) return;
+  if (e.target.id === 'order-search') {
+    search = e.target.value.trim();
+    out.innerHTML = cards(visibleOrders());
+  }
+  if (e.target.id === 'product-search' || e.target.id === 'product-category') {
+    productQuery = el('#product-search').value.trim();
+    productCategory = el('#product-category').value;
+    out.innerHTML = productCards();
+  }
+  if (e.target.id === 'customer-search') {
+    customerQuery = e.target.value.trim();
+    out.innerHTML = customerTable();
+  }
 };
 el('#logout').onclick = () => {
   sessionStorage.removeItem(key);

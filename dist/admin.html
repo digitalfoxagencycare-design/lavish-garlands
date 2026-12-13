@@ -9,14 +9,24 @@
     <link rel="stylesheet" href="/css/commerce.css" />
   </head>
   <body class="lg lg-admin">
-    <main>
-      <div class="lg-row lg-top">
-        <a href="/"><img src="/images/lavish-logo.webp" alt="Lavish Garlands" /></a
-        ><b>Store admin</b><button type="button" hidden id="logout">Sign out</button>
+    <div class="lg-app">
+      <aside class="lg-side">
+        <a class="lg-brand" href="/"
+          ><img src="/images/lavish-logo.webp" alt="Lavish Garlands" /><b>Store admin</b></a
+        >
+        <nav id="nav" aria-label="Administration"></nav>
+      </aside>
+      <div class="lg-main">
+        <div class="lg-bar">
+          <span class="lg-bar-title" id="bar-title">Sign in</span>
+          <button type="button" hidden id="logout">Sign out</button>
+        </div>
+        <main class="lg-content">
+          <output aria-live="polite" id="feedback-admin"></output>
+          <div id="workspace"></div>
+        </main>
       </div>
-      <output aria-live="polite" id="feedback-admin"></output>
-      <div id="workspace"></div>
-    </main>
+    </div>
     <script type="module" src="/js/admin.js"></script>
   </body>
 </html>

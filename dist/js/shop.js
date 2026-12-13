@@ -85,7 +85,9 @@ function render() {
           image(p) +
           '<span>' +
           esc(p.name) +
-          '</span></button><div class="lg-row"><b>' +
+          '</span></button><small class="lg-slot-badge">Delivery slots · ready in ' +
+          p.leadTimeHours +
+          ' hrs</small><div class="lg-row"><b>' +
           money(p.price) +
           '</b>' +
           button('+ Quick add', 'add:' + p.slug) +
