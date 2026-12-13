@@ -1,0 +1,39 @@
+nav .basket{padding:8px 12px}
+.social{display:flex;gap:9px;align-items:center}
+.social a{background:white;border-radius:50%;padding:8px;display:flex}
+.social img{width:23px;height:23px}
+#modal{width:100%;max-width:none;height:100dvh;max-height:100dvh;padding:0;border:0;border-radius:0;background:#fffcf8;color:#431523;overscroll-behavior:contain}
+body:has(dialog[open]){overflow:hidden}
+.bookbar{position:sticky;top:0;z-index:4;display:flex;justify-content:space-between;align-items:center;background:#fff9f3ed;backdrop-filter:blur(20px);padding:10px 5%;border-bottom:1px solid #efdfd8}
+#modal #closeBtn{position:static}
+.bookbody,.recommend{width:min(90%,1120px);margin:36px auto}
+.bookbody{display:grid;grid-template-columns:1fr 1fr;gap:5%;align-items:start}
+.photo{position:sticky;top:96px;text-align:center}
+#preview img,#preview canvas{width:100%;max-height:69vh;object-fit:contain;margin-bottom:12px}
+#preview{overflow:hidden;border-radius:22px}
+#preview img{cursor:zoom-in}
+#preview.zoom{overflow:auto;max-height:70vh}
+#preview.zoom img{width:180%;max-height:none;cursor:zoom-out}
+#booking h2,.recommend h2{font-size:clamp(30px,3vw,46px);margin:12px 0 16px}
+#info{font-size:20px;color:#92213e;margin-bottom:20px}
+#booking details{padding:13px 16px;background:#f9edef;border:0;border-radius:12px;margin-bottom:8px}
+#booking summary{font:600 15px Arial;padding:4px 0}
+#booking label{display:block;margin:14px 0 6px;font-weight:600}
+#booking input:not([type=checkbox]),#booking select,#booking textarea{width:100%;border-radius:12px;border:1px solid #ddc7c5;padding:12px;font:16px Arial;color:#421627;background:white;min-width:0}
+#booking textarea{resize:vertical;margin-top:6px}
+.fields,.actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.inline{display:flex;align-items:center;gap:10px}
+#booking fieldset{margin:18px 0;border:1px solid #e5ceca;border-radius:12px}
+#booking fieldset label{display:inline-block;font-weight:400;margin:4px 9px 4px 0}
+.actions{margin:18px 0}
+#bag{width:min(94%,580px)}
+#bag [hidden],#modal [hidden]{display:none}
+#lines article{border-bottom:1px solid #ddc7c5;padding:14px 0;overflow-wrap:anywhere}
+#lines button{margin:6px 5px;padding:5px 12px}
+@media(max-width:850px){.bookbody{display:block;margin-top:14px}.photo{position:static;margin-bottom:20px}#preview img,#preview canvas{max-height:42vh}nav .brand img{max-width:102px;object-fit:contain}nav{gap:4px}.bookbar button,nav .basket{padding:8px;font-size:14px}.fields,.actions{grid-template-columns:1fr}.fields{gap:0}.recommend h2{font-size:32px}}
+#modal .bookbar img{width:38px;height:38px;object-fit:contain;margin:0;border-radius:0}
+#modal .recommend img{width:100%;height:auto;max-height:none}
+#modal #booking output{margin:0}
+#modal #booking #checkResult:not(:empty){margin-top:12px}
+#checkResult a{text-decoration:underline}
+@media(max-width:400px){nav .cta{font-size:12px;padding:8px}nav .brand img{width:85px}}
