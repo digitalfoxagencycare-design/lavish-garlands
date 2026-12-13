@@ -7,7 +7,7 @@
   "scripts": {
     "lint:js": "eslint dist/js scripts tests playwright.config.mjs eslint.config.mjs",
     "lint:css": "stylelint \"dist/css/**/*.css\"",
-    "lint:html": "html-validate dist/index.html",
+    "lint:html": "html-validate \"dist/*.html\"",
     "lint:syntax": "node scripts/check-syntax.mjs",
     "lint:assets": "node scripts/verify-assets.mjs",
     "lint:secrets": "node scripts/scan-secrets.mjs",

@@ -45,7 +45,6 @@ for (const rel of allDistFiles) {
   }
 }
 
-const indexHtml = textContents.get('index.html') || '';
 const combinedText = Array.from(textContents.values()).join('\n');
 
 for (const reqStr of REQUIRED_STRINGS) {
@@ -54,21 +53,36 @@ for (const reqStr of REQUIRED_STRINGS) {
   }
 }
 
-// Verify all local href/src references in HTML
+// Verify all local href/src references across every HTML page
 const htmlRefs = [];
-for (const match of indexHtml.matchAll(/(?:src|href)="([^"]+)"/g)) {
-  const ref = match[1];
-  if (
-    ref.startsWith('http://') ||
-    ref.startsWith('https://') ||
-    ref.startsWith('mailto:') ||
-    ref.startsWith('tel:') ||
-    ref.startsWith('#')
-  ) {
-    continue;
+for (const [rel, htmlContent] of textContents.entries()) {
+  if (!rel.endsWith('.html')) continue;
+  for (const match of htmlContent.matchAll(/(?:src|href)="([^"]+)"/g)) {
+    const ref = match[1];
+    if (
+      ref.startsWith('http://') ||
+      ref.startsWith('https://') ||
+      ref.startsWith('mailto:') ||
+      ref.startsWith('tel:') ||
+      ref.startsWith('#') ||
+      ref.startsWith('/#')
+    ) {
+      continue;
+    }
+    if (ref === '/') {
+      htmlRefs.push('index.html');
+      continue;
+    }
+    const normalized = ref.startsWith('/') ? ref.slice(1) : ref;
+    if (
+      !existsSync(join(DIST_DIR, normalized)) &&
+      existsSync(join(DIST_DIR, `${normalized}.html`))
+    ) {
+      htmlRefs.push(`${normalized}.html`);
+    } else {
+      htmlRefs.push(normalized);
+    }
   }
-  const normalized = ref.startsWith('/') ? ref.slice(1) : ref;
-  htmlRefs.push(normalized);
 }
 
 // Verify image and module references inside JS files

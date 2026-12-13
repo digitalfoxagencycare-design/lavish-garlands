@@ -107,6 +107,12 @@ jobs:
           echo "CSS: $CSS_TYPE"
           echo "$CSS_TYPE" | grep -q '^200 text/css'
 
+          for route in /about /contact /privacy-policy /privacy /terms-and-conditions /terms /refund-policy /refund /cancellation-policy /shipping-policy /shipping; do
+            ROUTE_CODE=$(curl -fsS -o /dev/null -w '%{http_code}' "http://127.0.0.1:8080${route}")
+            echo "Route ${route}: ${ROUTE_CODE}"
+            test "$ROUTE_CODE" = "200"
+          done
+
           JS_TYPE=$(curl -fsS -o /dev/null -w '%{http_code} %{content_type}' http://127.0.0.1:8080/js/main.js)
           echo "JS: $JS_TYPE"
           echo "$JS_TYPE" | grep -Eq '^200 (application|text)/javascript'

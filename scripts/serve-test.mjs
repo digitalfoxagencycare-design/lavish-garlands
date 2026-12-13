@@ -5,6 +5,15 @@ import { extname, resolve } from 'node:path';
 const PORT = Number(process.env.PORT || 4392);
 const DIST_ROOT = resolve('dist');
 
+const ROUTE_ALIASES = new Map([
+  ['/', 'index.html'],
+  ['/privacy', 'privacy-policy.html'],
+  ['/terms', 'terms-and-conditions.html'],
+  ['/refund', 'refund-policy.html'],
+  ['/cancellation-policy', 'refund-policy.html'],
+  ['/shipping', 'shipping-policy.html'],
+]);
+
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
@@ -34,8 +43,20 @@ const server = createServer((req, res) => {
     return;
   }
 
-  const relativePath = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
-  const resolved = resolve(DIST_ROOT, relativePath);
+  const aliased = ROUTE_ALIASES.get(pathname);
+  const relativePath = aliased || pathname.replace(/^\/+/, '');
+  let resolved = resolve(DIST_ROOT, relativePath);
+
+  if (
+    !aliased &&
+    resolved.startsWith(DIST_ROOT) &&
+    (!existsSync(resolved) || statSync(resolved).isDirectory())
+  ) {
+    const htmlCandidate = resolve(DIST_ROOT, `${relativePath}.html`);
+    if (htmlCandidate.startsWith(DIST_ROOT) && existsSync(htmlCandidate)) {
+      resolved = htmlCandidate;
+    }
+  }
 
   if (
     !resolved.startsWith(DIST_ROOT) ||

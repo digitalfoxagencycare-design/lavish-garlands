@@ -235,6 +235,11 @@ footer a {
   margin: 7px 0;
 }
 
+footer .legal-links a {
+  font-size: 14px;
+  margin: 5px 0;
+}
+
 details {
   border-bottom: 1px solid #793c4033;
   padding: 16px 0;

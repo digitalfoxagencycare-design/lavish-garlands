@@ -284,6 +284,75 @@ test.describe('Lavish Garlands Storefront & Booking', () => {
       'tel:+919133886666'
     );
 
+    for (const legalRoute of [
+      '/about',
+      '/contact',
+      '/privacy-policy',
+      '/terms-and-conditions',
+      '/refund-policy',
+      '/shipping-policy',
+    ]) {
+      await expect(page.locator(`footer a[href="${legalRoute}"]`)).toBeVisible();
+    }
+
     expect(errors).toEqual([]);
   });
+
+  for (const routeCheck of [
+    { path: '/privacy-policy', heading: 'Privacy' },
+    { path: '/privacy', heading: 'Privacy' },
+    { path: '/terms-and-conditions', heading: 'Terms' },
+    { path: '/terms', heading: 'Terms' },
+    { path: '/refund-policy', heading: 'Refund' },
+    { path: '/refund', heading: 'Refund' },
+    { path: '/cancellation-policy', heading: 'Refund' },
+    { path: '/shipping-policy', heading: 'Shipping' },
+    { path: '/shipping', heading: 'Shipping' },
+    { path: '/about', heading: 'From Ghatkesar' },
+    { path: '/contact', heading: 'Contact' },
+  ]) {
+    test(`serves ${routeCheck.path} cleanly with HTTP 200 and zero mobile overflow`, async ({
+      page,
+    }) => {
+      const errors = attachErrorListeners(page);
+      await page.setViewportSize({ width: 360, height: 800 });
+      const response = await page.goto(routeCheck.path, { waitUntil: 'networkidle' });
+      expect(response?.status()).toBe(200);
+      await expect(page.locator('h1')).toContainText(routeCheck.heading);
+
+      const overflow = await page.evaluate(() => ({
+        scrollWidth: document.documentElement.scrollWidth,
+        clientWidth: document.documentElement.clientWidth,
+      }));
+      expect(overflow.scrollWidth).toBeLessThanOrEqual(overflow.clientWidth);
+
+      const brokenImages = await page.evaluate(() =>
+        Array.from(document.querySelectorAll('img'))
+          .filter((img) => img.complete && img.naturalWidth === 0)
+          .map((img) => img.getAttribute('src'))
+      );
+      expect(brokenImages).toEqual([]);
+
+      for (const legalRoute of [
+        '/about',
+        '/contact',
+        '/privacy-policy',
+        '/terms-and-conditions',
+        '/refund-policy',
+        '/shipping-policy',
+      ]) {
+        await expect(page.locator(`footer a[href="${legalRoute}"]`)).toBeVisible();
+      }
+
+      if (routeCheck.path === '/contact') {
+        await expect(page.locator('main')).toContainText(
+          'Ghatkesar, Hyderabad, Telangana - 501301, India'
+        );
+        await expect(page.locator('main')).toContainText('lavishgarlands@gmail.com');
+        await expect(page.locator('main')).toContainText('7:00 AM – 10:00 PM IST (All Days)');
+      }
+
+      expect(errors).toEqual([]);
+    });
+  }
 });
