@@ -25,7 +25,15 @@ const names = {
 const fixture = { shiprocket_quick: [89, 10, 35], shadowfax: [99, 8, 28], borzo: [79, 15, 45] };
 const sequence = ['booked', 'rider_assigned', 'picked_up', 'in_transit', 'delivered', 'cancelled'];
 const digest = (s) => createHash('sha256').update(s).digest();
-const link = (s) => (typeof s === 'string' && /^https:\/\/[^\s]+$/i.test(s) ? s : undefined);
+export function link(s) {
+  if (typeof s !== 'string' || s.length > 500 || !/^https:\/\/[^\s"'<>\\]+$/i.test(s)) return;
+  try {
+    const u = new URL(s);
+    return u.protocol === 'https:' && u.hostname && !u.username && !u.password ? s : undefined;
+  } catch {
+    return undefined;
+  }
+}
 const eta = (n) => (Number.isFinite(+n) && +n > 0 ? Math.ceil(+n) : null);
 export async function rank(providers, ctx, sort) {
   const quotes = await Promise.all(

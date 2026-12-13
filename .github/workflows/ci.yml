@@ -71,7 +71,12 @@ jobs:
         run: npm run lint:secrets
 
       - name: Audit npm dependencies
-        run: npm audit --audit-level=moderate
+        run: |
+          npm audit --audit-level=moderate
+          npm audit --omit=dev --audit-level=moderate --prefix backend
+          for role in customer admin; do
+            (cd "apps/${role}-android" && npm audit --omit=dev --audit-level=moderate)
+          done
 
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium

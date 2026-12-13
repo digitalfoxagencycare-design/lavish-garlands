@@ -1,7 +1,7 @@
 import { borzo } from './services/delivery/borzo.js';
 import { shadowfax } from './services/delivery/shadowfax.js';
 import { shiprocketQuick } from './services/delivery/shiprocketQuick.js';
-import { rank } from './services/delivery/index.js';
+import { rank, link } from './services/delivery/index.js';
 import { createHmac } from 'node:crypto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -508,4 +508,139 @@ test('Configured courier payloads and contract rate selection', async () => {
   );
   assert.equal((await q.quote(ctx)).fee, 90);
   assert.equal((await q.book(ctx)).id, 'AWB123');
+});
+
+test('Courier tracking links must be plain HTTPS URLs', () => {
+  assert.equal(link('https://track.example.com/r/1?x=2'), 'https://track.example.com/r/1?x=2');
+  for (const bad of [
+    'http://track.example.com',
+    'javascript:alert(1)',
+    'https://user:pw@track.example.com',
+    'https://a.com/"onmouseover="x',
+    'https://a.com/<script>',
+    'https://a b.com',
+    'https://' + 'a'.repeat(500),
+    'https://',
+    42,
+  ])
+    assert.equal(link(bad), undefined, String(bad));
+});
+
+test('A failed gateway refund is released for an idempotent retry', async (t) => {
+  const db = await database('memory');
+  const admin = await seed(db, true);
+  const secret = randomBytes(40).toString('hex');
+  const keySecret = randomBytes(16).toString('hex');
+  const env = {
+    RAZORPAY_KEY_ID: ['rzp', 'test', 'fixture'].join('_'),
+    RAZORPAY_KEY_SECRET: keySecret,
+    RAZORPAY_WEBHOOK_SECRET: randomBytes(16).toString('hex'),
+  };
+  const server = appFor(db, { secret, env }).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const realFetch = globalThis.fetch;
+  const gateway = [];
+  let refundFails = true;
+  globalThis.fetch = async (url, init) => {
+    if (!String(url).startsWith('https://api.razorpay.com/v1/')) return realFetch(url, init);
+    const path = String(url).slice('https://api.razorpay.com/v1/'.length);
+    const body = init.body ? JSON.parse(init.body) : {};
+    gateway.push({ path, headers: init.headers });
+    const reply = (status, json) => new Response(JSON.stringify(json), { status });
+    if (path === 'orders') return reply(200, { ...body, id: 'order_TEST1' });
+    if (path === 'payments/pay_TEST1')
+      return reply(200, {
+        id: 'pay_TEST1',
+        order_id: 'order_TEST1',
+        currency: 'INR',
+        amount: gateway.amount,
+        status: 'captured',
+      });
+    if (path === 'payments/pay_TEST1/refund') {
+      if (refundFails) return reply(500, {});
+      return reply(200, {
+        id: 'rfnd_TEST1',
+        payment_id: 'pay_TEST1',
+        amount: body.amount,
+        currency: 'INR',
+        status: 'processed',
+      });
+    }
+    return reply(404, {});
+  };
+  t.after(async () => {
+    globalThis.fetch = realFetch;
+    server.close();
+    await db.close();
+  });
+  const base = 'http://127.0.0.1:' + server.address().port + '/api/v1/';
+  const call = async (path, token, body, method = body ? 'POST' : 'GET') => {
+    const res = await fetch(base + path, {
+      method,
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    return { status: res.status, json: await res.json() };
+  };
+  const login = await fetch(base + 'auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(admin),
+  });
+  const a = (await login.json()).token;
+  const signup = await fetch(base + 'auth/signup', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      name: 'Buyer',
+      phone: '9000000021',
+      password: randomBytes(12).toString('hex'),
+    }),
+  });
+  const c = (await signup.json()).token;
+  const { products, settings } = await (await fetch(base + 'catalog.json')).json();
+  const p = products.find((x) => x.price === 2499);
+  const placed = await call('orders', c, {
+    deliveryDate: new Date(Date.now() + 5 * 86400000).toISOString().slice(0, 10),
+    deliverySlot: settings.deliverySlots[0],
+    deliveryAddress: {
+      line1: 'Temple Road',
+      area: 'Ghatkesar',
+      city: 'Hyderabad',
+      pincode: '501301',
+    },
+    items: [{ productId: p._id, price: p.price, qty: 1 }],
+    paymentMode: 'RAZORPAY',
+    requestKey: randomUUID(),
+  });
+  assert.equal(placed.status, 200);
+  const orderId = placed.json._id;
+  const pay = 'payments/razorpay/';
+  const created = await call(pay + 'create-order', c, { orderId, amount: 1 });
+  assert.equal(created.status, 200);
+  // The amount sent to the gateway comes from the database, never from the client.
+  assert.equal(gateway[0].path, 'orders');
+  gateway.amount = created.json.amount;
+  assert.equal(created.json.amount, placed.json.total * 100);
+  const signature = createHmac('sha256', keySecret).update('order_TEST1|pay_TEST1').digest('hex');
+  const verified = await call(pay + 'verify', c, {
+    orderId,
+    razorpay_order_id: 'order_TEST1',
+    razorpay_payment_id: 'pay_TEST1',
+    razorpay_signature: signature,
+  });
+  assert.equal(verified.json.paymentStatus, 'paid');
+  const refund = 'admin/orders/' + orderId + '/refund';
+  assert.equal((await call(refund, c, {})).status, 403);
+  assert.equal((await call(refund, a, {})).status, 502);
+  const stuck = await call('admin/orders', a);
+  assert.equal(stuck.json.find((o) => o._id === orderId).refundState, undefined);
+  refundFails = false;
+  const retried = await call(refund, a, {});
+  assert.equal(retried.status, 200);
+  assert.equal(retried.json.paymentStatus, 'refunded');
+  const sent = gateway.filter((g) => g.path.endsWith('/refund'));
+  assert.equal(sent.length, 2);
+  assert.ok(sent.every((g) => g.headers['X-Refund-Idempotency'] === 'refund-' + orderId));
+  assert.equal((await call(refund, a, {})).status, 409);
 });
