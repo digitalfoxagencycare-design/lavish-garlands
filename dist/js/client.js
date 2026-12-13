@@ -90,3 +90,33 @@ export const lines = (o) =>
         '</p>'
     )
     .join('');
+
+export function courier(o) {
+  if (!o.courierTrackingId) return '';
+  const url = o.courierTrackingUrl;
+  return (
+    '<section class="lg-ride"><b>' +
+    esc(title(o.courierPartner)) +
+    ' · ' +
+    esc(title(o.courierStatus || 'booked')) +
+    '</b><p>' +
+    esc(o.courierTrackingId) +
+    '</p>' +
+    (o.courierMode === 'sandbox' ? '<small>Test ride · no real courier</small>' : '') +
+    (o.riderName ? '<p>' + esc(o.riderName) + ' ' + esc(o.riderPhone) + '</p>' : '') +
+    (url && /^https:\/\//i.test(url)
+      ? '<a href="' + esc(url) + '" target="_blank" rel="noopener noreferrer">Track courier ↗</a>'
+      : '') +
+    (o.courierHistory || [])
+      .map(
+        (h) =>
+          '<div>' +
+          esc(title(h.status)) +
+          ' · ' +
+          new Date(h.at).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata' }) +
+          '</div>'
+      )
+      .join('') +
+    '</section>'
+  );
+}

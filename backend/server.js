@@ -1,3 +1,5 @@
+import { payments } from './services/razorpay.js';
+import { delivery } from './services/delivery/index.js';
 import express from 'express';
 import helmet from 'helmet';
 import cors from 'cors';
@@ -33,6 +35,8 @@ export function appFor(
     secret = process.env.JWT_SECRET,
     origin = process.env.WEB_ORIGIN || 'https://lavishgarlands.com',
     clock = () => new Date(),
+    env = process.env,
+    sandbox = false,
   } = {}
 ) {
   check(secret?.length >= 32 && !secret.startsWith('<'), 'Set JWT_SECRET');
@@ -56,7 +60,13 @@ export function appFor(
       res.set('Cache-Control', 'no-store');
       next();
     },
-    express.json({ limit: '48kb' })
+    express.json({
+      limit: '48kb',
+      inflate: false,
+      verify(req, _res, bytes) {
+        req.rawBody = bytes;
+      },
+    })
   );
   api.use('/auth', authLimit(20));
   api.use(['/auth/otp', '/auth/pin'], authLimit(4));
@@ -131,9 +141,32 @@ export function appFor(
       res.json(await db.run((r) => fn(r, req.user, req.body ?? {}, req.params.id, req.query)));
     });
   }
+  const services = {
+    db,
+    guard,
+    env,
+    sandbox: sandbox && process.env.NODE_ENV !== 'production',
+    async order(r, user, id) {
+      validId(id);
+      const row = await r.one('Order', {
+        _id: id,
+        ...(user.role === 'admin' ? {} : { customerId: user._id }),
+      });
+      check(row, 'Order not found', 404);
+      return row;
+    },
+    post(path, role, fn) {
+      api.post(path, guard(role), authLimit(40, 60000), async (req, res) =>
+        res.json(await fn({ user: req.user, body: req.body ?? {}, params: req.params }))
+      );
+    },
+  };
+  const paymentMode = payments(api, services);
+  delivery(api, services, paymentMode);
   route('get', '/me', 'both', (r, u) => safe(u));
   route('get', '/catalog.json', null, async (r) => ({
     online: true,
+    paymentMode,
     settings: await settings(r),
     products: await r.find('Product', { isActive: true }),
   }));
@@ -151,7 +184,7 @@ export function appFor(
       freeDeliveryThreshold: s.freeDeliveryThreshold,
     };
   });
-  route('post', '/orders', 'customer', (r, u, b) => place(r, u, b, clock()));
+  route('post', '/orders', 'customer', (r, u, b) => place(r, u, b, clock(), paymentMode));
   route('get', '/orders', 'customer', (r, u) => r.find('Order', { customerId: u._id }));
   route('get', '/orders/:id', 'customer', async (r, u, b, id) => {
     const row = await r.one('Order', { _id: id, customerId: u._id });
@@ -267,7 +300,14 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   if (demo) console.log('LOCAL DEMO ADMIN ONLY', await seed(db, true));
   const app = appFor(
     db,
-    demo ? { secret: randomBytes(32).toString('hex'), origin: 'http://127.0.0.1:' + port } : {}
+    demo
+      ? {
+          sandbox: true,
+          env: {},
+          secret: randomBytes(32).toString('hex'),
+          origin: 'http://127.0.0.1:' + port,
+        }
+      : {}
   );
   if (demo) localWeb(app);
   app.listen(port, demo ? '127.0.0.1' : '0.0.0.0');

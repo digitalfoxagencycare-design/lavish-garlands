@@ -83,6 +83,8 @@ export async function database(mode) {
         for (const [fields, opts] of M.schema.indexes())
           if (
             opts.unique &&
+            (!opts.sparse || Object.keys(fields).every((k) => row[k] != null)) &&
+            (!opts.partialFilterExpression || !!row.courierTrackingId) &&
             list.some((x) => x._id !== row._id && Object.keys(fields).every((f) => x[f] === row[f]))
           )
             throw Object.assign(Error('Duplicate'), { code: 11000 });

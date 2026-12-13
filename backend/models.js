@@ -69,6 +69,18 @@ const defs = {
     total: number,
     paymentMode: choice(['RAZORPAY', 'COD']),
     paymentStatus: choice(['pending', 'paid', 'failed', 'refunded']),
+    gatewayMode: String,
+    paymentPending: Boolean,
+    refundState: String,
+    refundId: String,
+    dispatchPending: Boolean,
+    dispatchActor: Schema.Types.ObjectId,
+    courierMode: String,
+    courierTrackingUrl: String,
+    courierStatus: String,
+    riderName: String,
+    riderPhone: String,
+    courierHistory: [{ _id: false, status: str, at: Date }],
     razorpayOrderId: String,
     razorpayPaymentId: String,
     orderStatus: choice([...steps, 'cancelled']),
@@ -101,6 +113,12 @@ export function makeModels(connection) {
     Object.entries(defs).map(([k, v]) => {
       const s = new Schema(v, { timestamps: true, versionKey: false, strict: 'throw' });
       if (k === 'Order') {
+        for (const field of ['razorpayOrderId', 'razorpayPaymentId'])
+          s.index({ [field]: 1 }, { unique: true, sparse: true });
+        s.index(
+          { courierPartner: 1, courierTrackingId: 1 },
+          { unique: true, partialFilterExpression: { courierTrackingId: { $gt: '' } } }
+        );
         s.index({ customerId: 1, requestKey: 1 }, { unique: true });
         s.index({ orderStatus: 1, createdAt: -1 });
       }

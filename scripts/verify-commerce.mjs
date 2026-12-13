@@ -9,7 +9,9 @@ const db = await database('memory');
 const admin = await seed(db, true);
 const port = Number(process.env.D2C_TEST_PORT || 4477);
 const origin = 'http://127.0.0.1:' + port;
-const app = localWeb(appFor(db, { secret: randomBytes(36).toString('hex'), origin }));
+const app = localWeb(
+  appFor(db, { sandbox: true, env: {}, secret: randomBytes(36).toString('hex'), origin })
+);
 const server = app.listen(port, '127.0.0.1');
 await once(server, 'listening');
 let browser;
@@ -92,6 +94,29 @@ try {
   await click('My orders');
   await click('Track · Crafting');
   await page.locator('.lg-track').waitFor();
+  await page.goto(origin + '/admin');
+  await click('Orders');
+  await click('Get Courier Quotes');
+  await page.getByText('Shiprocket Quick', { exact: true }).first().waitFor();
+  await click('Run Test Ride');
+  await page.getByText('Test ride · no real courier').waitFor();
+  await click('Advance test ride');
+  await page.getByText('Demo rider', { exact: true }).waitFor();
+  await page.goto(origin + '/');
+  await page.fill('#find-flower', 'Lotus');
+  await page.locator('.lg-detail').first().click();
+  await fill('pin', '501301');
+  await fill('date', new Date(Date.now() + 5 * 86400000).toISOString().slice(0, 10));
+  await click('Add to bag');
+  await click('Checkout');
+  await fill('line1', 'Station Road');
+  await fill('area', 'Ghatkesar');
+  await page.check('input[value=RAZORPAY]');
+  page.once('dialog', (d) => d.accept());
+  await click('Pay with Razorpay');
+  await page.locator('#drawer h2').filter({ hasText: 'Confirmed' }).waitFor();
+  await page.getByText(/RAZORPAY · paid/).waitFor();
+  console.log('Sandbox quotes, ride, tracking and mock Razorpay checkout passed');
   assert.deepEqual(errors, []);
   console.log(
     'COD, customer tracking, admin login, order changes, image upload, settings, 0 console errors'

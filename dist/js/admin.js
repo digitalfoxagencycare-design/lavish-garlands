@@ -14,6 +14,7 @@ import {
   title,
   lines,
   formatAddress,
+  courier,
 } from './client.js';
 const root = el('#workspace'),
   msg = el('#feedback-admin');
@@ -47,6 +48,109 @@ function shell(content) {
     esc(page) +
     '</h2>' +
     content;
+}
+async function integrations() {
+  const states = await get('integrations');
+  return (
+    '<section class="lg-box"><h3>Courier &amp; Payment Settings</h3><small>Credential configuration · availability checked at request time</small><div class="lg-quotes">' +
+    Object.entries(states)
+      .map(
+        ([k, v]) =>
+          '<div><b>' +
+          esc(title(k)) +
+          '</b><br>' +
+          {
+            live: 'Connected · Live',
+            test: 'Connected · Test',
+            sandbox: 'Sandbox Mode',
+            mock: 'Sandbox Mode',
+            disabled: 'Not configured',
+          }[v] +
+          '</div>'
+      )
+      .join('') +
+    '</div></section>'
+  );
+}
+function ridePanel(o) {
+  const id = o._id,
+    ready = o.orderStatus === 'crafting' && !o.dispatchPending && !o.refundState;
+  return (
+    (o.gatewayMode && o.gatewayMode !== 'live'
+      ? '<p>Payment mode · ' + esc(o.gatewayMode) + '</p>'
+      : '') +
+    (o.paymentPending || o.dispatchPending || o.refundState === 'pending'
+      ? '<p>Operation pending · check provider before retrying</p>'
+      : '') +
+    (o.paymentStatus === 'paid' &&
+    !o.refundState &&
+    !o.dispatchPending &&
+    o.orderStatus !== 'out_for_delivery'
+      ? button(
+          o.paymentMode === 'COD' ? 'Record cash refund' : 'Refund payment',
+          'refund:' + id + ':' + o.paymentMode
+        )
+      : '') +
+    (o.orderStatus === 'delivered' && o.paymentStatus === 'pending' && o.paymentMode === 'COD'
+      ? button('Confirm COD collected', 'collect:' + id)
+      : '') +
+    '<div data-active="' +
+    (o.orderStatus === 'out_for_delivery') +
+    '" id="ride-' +
+    id +
+    '">' +
+    courier(o) +
+    '</div>' +
+    (o.orderStatus === 'out_for_delivery' && o.courierMode === 'sandbox'
+      ? button('Advance test ride', 'simulate:' + id)
+      : '') +
+    (o.courierTrackingId
+      ? ''
+      : button('Get Courier Quotes', 'quotes:' + id + ':' + (ready ? 'ready' : 'preview')) +
+        (ready ? button('Self delivery', 'dispatch:' + id + ':self_delivery') : '') +
+        '<div id="quotes-' +
+        id +
+        '"></div>')
+  );
+}
+async function quotes(id, state, sort) {
+  const panel = el('#quotes-' + id);
+  panel.textContent = 'Checking couriers…';
+  const data = await api('delivery/quote', { orderId: id, sort });
+  panel.innerHTML =
+    '<h4>Live delivery &amp; test rides</h4>' +
+    button(
+      sort === 'fastest' ? 'Lowest fee first' : 'Fastest first',
+      'quotes:' + id + ':' + state + ':' + (sort === 'fastest' ? 'fee' : 'fastest')
+    ) +
+    (state === 'ready' ? '' : '<p>Dispatch becomes available during crafting.</p>') +
+    '<div class="lg-quotes">' +
+    data.quotes
+      .map(
+        (q) =>
+          '<div><b>' +
+          esc(q.name) +
+          '</b><br>' +
+          esc(title(q.mode)) +
+          (q.available
+            ? '<p>' +
+              money(q.fee) +
+              '</p>Pickup · ' +
+              (q.pickupEta ? q.pickupEta + ' min' : '—') +
+              '<br>Delivery · ' +
+              (q.deliveryEta ? q.deliveryEta + ' min' : '—') +
+              (state === 'ready'
+                ? button(
+                    q.mode === 'sandbox' ? 'Run Test Ride' : 'Dispatch',
+                    'dispatch:' + id + ':' + q.provider + ':' + q.mode + ':' + q.fee,
+                    'lg-primary'
+                  )
+                : '')
+            : '<p>Unavailable</p>') +
+          '</div>'
+      )
+      .join('') +
+    '</div>';
 }
 function orderCard(o) {
   const i = stages.indexOf(o.orderStatus),
@@ -86,15 +190,22 @@ function orderCard(o) {
       )
       .join('') +
     '</details>' +
-    (next
+    (next &&
+    i !== 2 &&
+    (!o.courierMode || o.courierMode === 'self') &&
+    (o.paymentMode === 'COD' || o.paymentStatus === 'paid')
       ? button(
-          next === 'delivered' ? 'Confirm COD & deliver' : 'Mark ' + title(next),
-          'advance:' + o._id + ':' + next,
+          next === 'delivered' && o.paymentMode === 'COD'
+            ? 'Confirm COD & deliver'
+            : 'Mark ' + title(next),
+          'advance:' + o._id + ':' + next + ':' + o.paymentMode,
           'lg-primary'
         )
       : '') +
-    (i >= 0 && i < 3 ? button('Cancel', 'advance:' + o._id + ':cancelled') : '') +
-    (i === 2 ? '<p><button type="button" disabled>Dispatch Delivery · Phase 2</button></p>' : '') +
+    (i >= 0 && i < 3 && !o.razorpayOrderId && !o.dispatchPending
+      ? button('Cancel', 'advance:' + o._id + ':cancelled')
+      : '') +
+    ridePanel(o) +
     '</div>'
   );
 }
@@ -117,7 +228,9 @@ async function view(p) {
         ]
           .map(([k, v]) => '<div class="lg-box">' + k + '<strong>' + v + '</strong></div>')
           .join('') +
-        '</div><h3>Recent orders</h3>' +
+        '</div>' +
+        (await integrations()) +
+        '<h3>Recent orders</h3>' +
         cards((await get('orders')).reverse().slice(0, 6))
     );
   }
@@ -183,7 +296,8 @@ async function view(p) {
   if (p === 'Settings') {
     config = await get('settings');
     shell(
-      '<form class="lg-box" id="settings">' +
+      (await integrations()) +
+        '<form class="lg-box" id="settings">' +
         input('pickupAddress', 'Pickup address', config.pickupAddress) +
         input('whatsapp', 'WhatsApp · country code and number', config.whatsapp) +
         input('pincodes', 'Serviceable PIN codes, comma separated', config.pincodes.join(', ')) +
@@ -344,7 +458,7 @@ root.onsubmit = (e) => {
 root.onclick = (e) => {
   const action = e.target.closest('[data-do]')?.dataset.do;
   if (!action) return;
-  const [op, id, status] = action.split(':');
+  const [op, id, status, mode, fee] = action.split(':');
   run(async () => {
     if (pages.includes(op)) {
       filters = '';
@@ -362,9 +476,37 @@ root.onclick = (e) => {
         button('Back to customers', 'Customers') +
           cards((await get('orders?customerId=' + id)).reverse())
       );
+    if (op === 'quotes') return quotes(id, status, mode);
+    if (['dispatch', 'refund', 'simulate', 'collect'].includes(op)) {
+      if (
+        op === 'dispatch' &&
+        mode === 'live' &&
+        !confirm('Book a real ' + title(status) + ' ride for ' + money(fee) + '?')
+      )
+        return;
+      if (
+        op === 'refund' &&
+        !confirm(
+          status === 'COD' ? 'Confirm cash has been returned in full?' : 'Issue a full refund?'
+        )
+      )
+        return;
+      if (op === 'collect' && !confirm('Confirm receipt of the full order amount?')) return;
+      await api('admin/orders/' + id + '/' + op, {
+        provider: status,
+        fee: Number(fee),
+        testRide: mode === 'sandbox',
+      });
+      return view(page === 'Dashboard' ? page : 'Orders');
+    }
     if (op === 'advance') {
       if (status === 'cancelled' && !confirm('Cancel this order?')) return;
-      if (status === 'delivered' && !confirm('Has the full COD payment been collected?')) return;
+      if (
+        status === 'delivered' &&
+        mode === 'COD' &&
+        !confirm('Has the full COD payment been collected?')
+      )
+        return;
       await api(
         'admin/orders/' + id,
         { orderStatus: status, cashCollected: status === 'delivered' },
@@ -384,3 +526,25 @@ if (sessionStorage.getItem(key))
     await view('Dashboard');
   });
 else login();
+
+setInterval(async () => {
+  if (busy || document.hidden || !sessionStorage.getItem(key)) return;
+  const active = [...root.querySelectorAll('[id^="ride-"]')].filter(
+    (n) => n.dataset.active === 'true' && n.querySelector('.lg-ride')
+  );
+  for (const n of active) {
+    try {
+      const o = await api('orders/' + n.id.slice(5) + '/track');
+      if (n.isConnected && !busy && n.innerHTML !== courier(o)) {
+        n.innerHTML = courier(o);
+        if (
+          ['delivered', 'cancelled'].includes(o.orderStatus) &&
+          ['Orders', 'Dashboard'].includes(page)
+        )
+          return await view(page);
+      }
+    } catch {
+      return;
+    }
+  }
+}, 15000);

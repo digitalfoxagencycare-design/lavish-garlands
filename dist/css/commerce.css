@@ -412,3 +412,34 @@ nav div {
   background: #ffeace;
   z-index: 3;
 }
+
+.lg-quotes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr));
+  gap: 10px;
+  margin-block: 14px;
+}
+
+.lg-quotes > div,
+.lg-ride {
+  background: #f9f5ed;
+  border-radius: 12px;
+  padding: 14px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.lg-ride {
+  margin-block: 12px;
+}
+
+.lg-ride a {
+  display: block;
+  color: var(--wine);
+  font-weight: 600;
+}
+
+.lg-quotes button {
+  margin-top: 12px;
+  width: 100%;
+}

@@ -93,7 +93,7 @@ export function address(v) {
   }
   return a;
 }
-export async function place(r, user, b, now) {
+export async function place(r, user, b, now, mode = 'disabled') {
   const requestKey = text(b.requestKey, 80);
   check(/^[a-f0-9-]{36}$/i.test(requestKey), 'Missing checkout key');
   const fingerprint = createHash('sha256').update(JSON.stringify(b)).digest('hex');
@@ -102,9 +102,16 @@ export async function place(r, user, b, now) {
     check(existing.fingerprint === fingerprint, 'Checkout key already used', 409);
     return existing;
   }
-  check(b.paymentMode !== 'RAZORPAY', 'Online payments are not enabled. Choose COD.', 409);
   check(
-    b.paymentMode === 'COD' && Array.isArray(b.items) && b.items.length && b.items.length <= 30
+    b.paymentMode !== 'RAZORPAY' || mode !== 'disabled',
+    'Online payments are not enabled. Choose COD.',
+    409
+  );
+  check(
+    ['COD', 'RAZORPAY'].includes(b.paymentMode) &&
+      Array.isArray(b.items) &&
+      b.items.length &&
+      b.items.length <= 30
   );
   const deliveryAddress = address(b.deliveryAddress),
     deliveryDate = text(b.deliveryDate, 10),
@@ -154,7 +161,8 @@ export async function place(r, user, b, now) {
     deliveryFee,
     discount: 0,
     total: subtotal + deliveryFee,
-    paymentMode: 'COD',
+    paymentMode: b.paymentMode,
+    gatewayMode: b.paymentMode === 'RAZORPAY' ? mode : undefined,
     paymentStatus: 'pending',
     orderNumber: 'LG-' + randomUUID().replaceAll('-', '').slice(0, 14).toUpperCase(),
     orderStatus: 'placed',
@@ -173,6 +181,23 @@ export async function place(r, user, b, now) {
 export const audit = (r, u, action, subject, detail) =>
   r.save('Audit', { actorId: u?._id, action, subject, detail });
 export async function advance(r, u, order, b) {
+  check(
+    !order.dispatchPending && !order.paymentPending && !order.refundState,
+    'Operation pending or refunded',
+    409
+  );
+  check(
+    order.paymentMode === 'COD' ||
+      (order.paymentStatus === 'paid' && b.orderStatus !== 'cancelled') ||
+      (b.orderStatus === 'cancelled' && !order.razorpayOrderId),
+    'Check payment or issue a refund first',
+    409
+  );
+  check(!order.courierMode || order.courierMode === 'self', 'Use courier tracking', 409);
+  if (order.courierMode === 'self' && b.orderStatus === 'delivered') {
+    order.courierStatus = 'delivered';
+    order.courierHistory.push({ status: 'delivered', at: new Date() });
+  }
   const old = order.orderStatus,
     status = b.orderStatus;
   check(
@@ -189,7 +214,7 @@ export async function advance(r, u, order, b) {
   }
   order.statusHistory.push({ actor: u._id, status, at: new Date() });
   if (status === 'out_for_delivery') {
-    order.courierPartner = text(b.courierPartner ?? 'In-house', 60);
+    order.courierPartner = 'self_delivery';
     order.courierTrackingId = text(b.courierTrackingId ?? '', 90, false);
   }
   const updated = await r.save('Order', { ...order, orderStatus: status }, { orderStatus: old });

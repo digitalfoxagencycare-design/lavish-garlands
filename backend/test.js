@@ -1,3 +1,8 @@
+import { borzo } from './services/delivery/borzo.js';
+import { shadowfax } from './services/delivery/shadowfax.js';
+import { shiprocketQuick } from './services/delivery/shiprocketQuick.js';
+import { rank } from './services/delivery/index.js';
+import { createHmac } from 'node:crypto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -22,20 +27,25 @@ test('Lavish D2C API lifecycle', async (t) => {
   const admin = await seed(db, true);
   assert.equal(await seed(db, true), null);
   const secret = randomBytes(40).toString('hex');
-  server = appFor(db, { secret }).listen(0, '127.0.0.1');
+  server = appFor(db, { secret, env: {} }).listen(0, '127.0.0.1');
   await once(server, 'listening');
-  const base = 'http://127.0.0.1:' + server.address().port + '/api/v1/';
+  let base = 'http://127.0.0.1:' + server.address().port + '/api/v1/';
   async function req(
     path,
     token,
     body,
     status = 200,
     method = body ? 'POST' : 'GET',
-    type = 'application/json'
+    type = 'application/json',
+    extra = {}
   ) {
     const res = await fetch(base + path, {
       method,
-      headers: { 'Content-Type': type, ...(token ? { Authorization: 'Bearer ' + token } : {}) },
+      headers: {
+        'Content-Type': type,
+        ...extra,
+        ...(token ? { Authorization: 'Bearer ' + token } : {}),
+      },
       body: Buffer.isBuffer(body) ? body : JSON.stringify(body),
     });
     const response = await res.json();
@@ -167,5 +177,321 @@ test('Lavish D2C API lifecycle', async (t) => {
   for (let i = 0; i < 3; i++)
     await req('auth/pin', null, { phone: account.phone, pin: '000000' }, 401);
   await req('auth/pin', null, { phone: account.phone, pin: '000000' }, 429);
+
+  const hook = randomBytes(32).toString('hex'),
+    token = randomUUID();
+  const env = { RAZORPAY_WEBHOOK_SECRET: hook, DELIVERY_WEBHOOK_SECRET: token };
+  await new Promise((resolve) => server.close(resolve));
+  server = appFor(db, { secret, sandbox: true, env }).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  base = 'http://127.0.0.1:' + server.address().port + '/api/v1/';
+  const online = () =>
+    req('orders', c, { ...order, requestKey: randomUUID(), paymentMode: 'RAZORPAY' });
+  const pay = 'payments/razorpay/';
+  const make = async () => {
+    const { _id: orderId } = await online();
+    await req(pay + 'create-order', second, { orderId }, 404);
+    const data = await req(pay + 'create-order', c, { orderId, amount: 1 });
+    assert.equal(data.amount, 499800);
+    assert.equal(data.mode, 'mock');
+    assert.deepEqual(await req(pay + 'create-order', c, { orderId }), data);
+    return { orderId, ...data };
+  };
+  const proof = await make();
+  const adminPath = 'admin/orders/' + proof.orderId;
+  await req(adminPath, a, { orderStatus: 'confirmed' }, 409, 'PATCH');
+  await req(pay + 'verify', c, { ...proof, razorpay_signature: 'a'.repeat(64) }, 403);
+  await req(pay + 'verify', c, { ...proof, razorpay_signature: '00' }, 403);
+  await req(pay + 'verify', c, { ...proof, razorpay_order_id: 'order_fake' }, 400);
+  await req(pay + 'verify', second, proof, 404);
+  assert.equal((await req(pay + 'verify', c, proof)).orderStatus, 'confirmed');
+  assert.equal((await req(pay + 'verify', c, proof)).statusHistory.length, 2);
+  await req(adminPath + '/refund', c, {}, 403);
+  async function race(path, body) {
+    const res = await Promise.all(
+      [1, 2].map(() =>
+        fetch(base + path, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + a },
+          body: JSON.stringify(body),
+        })
+      )
+    );
+    assert.deepEqual(res.map((x) => x.status).sort(), [200, 409]);
+    return res.find((x) => x.ok).json();
+  }
+  const refund = await race(adminPath + '/refund', {});
+  assert.equal(refund.paymentStatus, 'refunded');
+  assert.equal((await req(pay + 'verify', c, proof)).paymentStatus, 'refunded');
+  await req(adminPath + '/refund', a, {}, 409);
+  assert.equal(
+    (await req('admin/orders/' + saved._id + '/refund', a, {})).paymentStatus,
+    'refunded'
+  );
+  t.diagnostic('Checkout HMAC, ownership, replay and concurrent full refund verified');
+  const data = await make(),
+    orderId = data.orderId;
+  const event = async (event, status = 200, key = hook, overrides = {}) => {
+    const entity = {
+      id: data.razorpay_payment_id,
+      order_id: data.razorpay_order_id,
+      amount: data.amount,
+      currency: 'INR',
+      status: event.split('.')[1],
+      ...overrides,
+    };
+    const raw = Buffer.from(
+      JSON.stringify({ event, payload: { [event.split('.')[0]]: { entity } } }, null, 2)
+    );
+    const sig = createHmac('sha256', key).update(raw).digest('hex');
+    await req(pay + 'webhook', null, raw, status, 'POST', 'application/json', {
+      'X-Razorpay-Signature': sig,
+    });
+  };
+  await event('payment.captured', 403, randomUUID());
+  await event('payment.captured', 409, hook, { amount: 1 });
+  await event('payment.failed');
+  await event('payment.captured');
+  await event('payment.captured');
+  await event('payment.failed');
+  const track = 'orders/' + orderId + '/track';
+  const captured = await req(track, c);
+  assert.equal(captured.paymentStatus, 'paid');
+  assert.equal(captured.statusHistory.length, 2);
+  assert.equal(
+    (await req('admin/audit', a)).filter(
+      (x) => x.action === 'payment.captured' && x.subject === captured.orderNumber
+    ).length,
+    1
+  );
+  await req(track, second, undefined, 404);
+  await req('admin/integrations', c, undefined, 403);
+  const config = await req('admin/integrations', a);
+  assert.equal(config.razorpay, 'mock');
+  assert.ok(!JSON.stringify(config).includes(token));
+  const path = 'admin/orders/' + orderId;
+  await req('delivery/quote', second, { orderId }, 404);
+  const { quotes } = await req('delivery/quote', a, { orderId });
+  assert.deepEqual(
+    quotes.map((x) => x.provider),
+    ['borzo', 'shiprocket_quick', 'shadowfax']
+  );
+  assert.equal(
+    (await req('delivery/quote', c, { orderId, sort: 'fastest' })).quotes[0].provider,
+    'shadowfax'
+  );
+  const ride = { provider: 'borzo', testRide: true };
+  await req(path + '/dispatch', a, ride, 409);
+  await req(path, a, { orderStatus: 'crafting' }, 200, 'PATCH');
+  await req(path + '/dispatch', c, ride, 403);
+  await req(path + '/dispatch', a, { provider: 'borzo' }, 409);
+  const shipped = await race(path + '/dispatch', ride);
+  assert.equal(shipped.orderStatus, 'out_for_delivery');
+  await req(path + '/dispatch', a, { provider: 'self_delivery' }, 409);
+  const delivery = (status, expected = 200, key = token) =>
+    req(
+      'delivery/webhook/borzo',
+      null,
+      { trackingId: shipped.courierTrackingId, status, riderName: 'Test rider' },
+      expected,
+      'POST',
+      'application/json',
+      { 'X-Delivery-Token': key }
+    );
+  await delivery('delivered', 403, 'wrong');
+  for (const state of ['rider_assigned', 'picked_up', 'in_transit', 'delivered']) {
+    await delivery(state);
+    await delivery(state);
+    assert.equal((await req(track, c)).courierStatus, state);
+  }
+  await delivery('picked_up');
+  await delivery('cancelled');
+  const final = await req(track, c);
+  assert.equal(final.orderStatus, 'delivered');
+  assert.equal(final.courierHistory.length, 5);
+  assert.equal(final.riderName, 'Test rider');
+  for (let i = 0; i < 2; i++)
+    await event('refund.processed', 200, hook, {
+      payment_id: data.razorpay_payment_id,
+      id: 'rfnd_one',
+    });
+  assert.equal((await req(track, c)).paymentStatus, 'refunded');
+  t.diagnostic(
+    'Raw webhook HMAC, duplicates, delayed events, quotes, dispatch and delivery verified'
+  );
+  await new Promise((resolve) => server.close(resolve));
+
+  const testEnv = {
+    ...env,
+    RAZORPAY_KEY_ID: 'rzp_test_' + randomUUID(),
+    RAZORPAY_KEY_SECRET: randomUUID(),
+  };
+  let refunds = 0,
+    capturedFlag = false;
+  const localFetch = fetch;
+  t.mock.method(globalThis, 'fetch', async (url, opts) => {
+    if (url.startsWith(base)) return localFetch(url, opts);
+    assert.ok(url.startsWith('https://api.razorpay.com/v1/'));
+    assert.equal(
+      opts.headers.Authorization,
+      'Basic ' +
+        Buffer.from(testEnv.RAZORPAY_KEY_ID + ':' + testEnv.RAZORPAY_KEY_SECRET).toString('base64')
+    );
+    if (url.endsWith('/orders')) {
+      const row = JSON.parse(opts.body);
+      assert.equal(row.amount, 499800);
+      return Response.json({ ...row, id: 'order_test123' });
+    }
+    if (url.endsWith('/payments/pay_test123')) {
+      return Response.json({
+        id: 'pay_test123',
+        order_id: 'order_test123',
+        status: capturedFlag ? 'captured' : 'authorized',
+        amount: 499800,
+        currency: 'INR',
+      });
+    }
+    assert.ok(url.endsWith('/payments/pay_test123/refund'));
+    assert.ok(opts.headers['X-Refund-Idempotency'].startsWith('refund-'));
+    refunds++;
+    return Response.json({
+      id: 'rfnd_test123',
+      payment_id: 'pay_test123',
+      amount: 499800,
+      currency: 'INR',
+      status: 'processed',
+    });
+  });
+  server = appFor(db, { secret, env: testEnv }).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  base = 'http://127.0.0.1:' + server.address().port + '/api/v1/';
+  const id = (await online())._id;
+  const remote = await req(pay + 'create-order', c, { orderId: id });
+  assert.equal(remote.mode, 'test');
+  assert.ok(!remote.razorpay_signature);
+  const signed = {
+    orderId: id,
+    razorpay_order_id: remote.razorpay_order_id,
+    razorpay_payment_id: 'pay_test123',
+    razorpay_signature: createHmac('sha256', testEnv.RAZORPAY_KEY_SECRET)
+      .update('order_test123|pay_test123')
+      .digest('hex'),
+  };
+  await req(pay + 'verify', c, signed, 409);
+  capturedFlag = true;
+  assert.equal((await req(pay + 'verify', c, signed)).paymentStatus, 'paid');
+  await race('admin/orders/' + id + '/refund', {});
+  assert.equal(refunds, 1);
+  t.diagnostic('REST test transport, capture gating and single outbound refund verified');
   passed = true;
+});
+
+test('Quotes start concurrently and tolerate an unavailable carrier', async () => {
+  let started = 0;
+  let release;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  const providers = Object.fromEntries(
+    ['borzo', 'shadowfax', 'shiprocket_quick'].map((k, i) => [
+      k,
+      {
+        mode: 'live',
+        async quote() {
+          started++;
+          await gate;
+          if (i === 1) throw Error();
+          return { fee: 100 - i, deliveryEta: 20 + i };
+        },
+      },
+    ])
+  );
+  const pending = rank(providers, {});
+  assert.equal(started, 3);
+  release();
+  const rows = await pending;
+  assert.equal(rows[0].fee, 98);
+  assert.equal(rows[2].available, false);
+});
+
+test('Configured courier payloads and contract rate selection', async () => {
+  const pickup = {
+    name: 'Store',
+    address: 'Ghatkesar',
+    city: 'Hyderabad',
+    lat: 17.45,
+    lng: 78.68,
+    pincode: '501301',
+    phone: '9000000000',
+  };
+  const ctx = {
+    pickup,
+    drop: { ...pickup, lat: 17.43 },
+    cod: true,
+    o: {
+      orderNumber: 'LG-TEST',
+      total: 300,
+      subtotal: 300,
+      discount: 0,
+      deliveryFee: 0,
+      items: [{ name: 'Jasmine', qty: 1, price: 300, productId: 'sample' }],
+    },
+  };
+  const token = randomUUID();
+  const b = borzo({ BORZO_AUTH_TOKEN: token }, async (url, body, h) => {
+    assert.equal(h['X-DV-Auth-Token'], token);
+    assert.equal(body.points[1].taking_amount, '300');
+    return {
+      is_successful: true,
+      order: { payment_amount: '70', points: [{}, {}], order_id: 123 },
+    };
+  });
+  assert.equal((await b.quote(ctx)).fee, '70');
+  assert.equal((await b.book(ctx)).id, 123);
+  const s = shadowfax(
+    {
+      SHADOWFAX_API_KEY: token,
+      SHADOWFAX_CLIENT_CODE: 'test',
+      SHADOWFAX_ORIGIN: 'https://hlbackend.staging.shadowfax.in',
+    },
+    async (url, body, h, method) => {
+      assert.equal(h.Authorization, 'Token ' + token);
+      if (method === 'PUT') {
+        assert.equal(body.drop_latitude, '17.43');
+        return { serviceable: true, delivery_cost: 82, pickup_eta: 7, drop_eta: 29 };
+      }
+      assert.equal(body.order_details.paid, 'false');
+      return { data: { sfx_order_id: 321 } };
+    }
+  );
+  assert.equal((await s.quote(ctx)).fee, 82);
+  assert.equal((await s.book(ctx)).id, 321);
+  const q = shiprocketQuick(
+    {
+      SHIPROCKET_TOKEN: token,
+      SHIPROCKET_QUICK_COURIER_ID: '9',
+      SHIPROCKET_PICKUP_LOCATION: 'store',
+    },
+    async (url, body, h) => {
+      assert.equal(h.Authorization, 'Bearer ' + token);
+      if (url.includes('serviceability'))
+        return {
+          data: {
+            available_courier_companies: [
+              { courier_company_id: 5, rate: 20 },
+              { courier_company_id: 9, rate: 90 },
+            ],
+          },
+        };
+      if (url.includes('adhoc')) return { shipment_id: 11 };
+      if (url.includes('awb')) {
+        assert.equal(body.courier_id, 9);
+        return { response: { data: { awb_code: 'AWB123' } } };
+      }
+      assert.deepEqual(body.shipment_id, [11]);
+      return { pickup_status: 1 };
+    }
+  );
+  assert.equal((await q.quote(ctx)).fee, 90);
+  assert.equal((await q.book(ctx)).id, 'AWB123');
 });

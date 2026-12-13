@@ -23,3 +23,5 @@ playwright.config.mjs
 backend/
 
 build/
+
+frontend/

@@ -14,6 +14,7 @@ import {
   title,
   lines,
   formatAddress,
+  courier,
 } from './client.js';
 const drawer = el('#drawer'),
   panel = el('#panel'),
@@ -21,6 +22,7 @@ const drawer = el('#drawer'),
   grid = el('#florals');
 let products = [],
   store,
+  gateway = 'disabled',
   online = false,
   category = 'All',
   signup = false,
@@ -236,6 +238,10 @@ function checkout(user) {
       input('landmark', 'Landmark', a.landmark, 'maxlength="120"') +
       input('area', 'Area', a.area) +
       input('city', 'City', a.city || 'Hyderabad') +
+      '<details><summary>Delivery coordinates (optional)</summary>' +
+      input('lat', 'Latitude', a.lat, 'type="number" step="any" min="-90" max="90"') +
+      input('lng', 'Longitude', a.lng, 'type="number" step="any" min="-180" max="180"') +
+      '</details>' +
       schedule() +
       '<label><input type="checkbox" name="save"> Save address</label><h3>Order summary</h3>' +
       bag
@@ -251,7 +257,13 @@ function checkout(user) {
         )
         .join('') +
       summary() +
-      '<label><input type="radio" name="mode" value="COD" checked> Cash on delivery</label><label><input type="radio" name="mode" value="RAZORPAY" disabled> Razorpay · coming soon</label><button class="lg-primary">Place COD order</button></form>'
+      '<label><input type="radio" name="mode" value="COD" checked> Cash on delivery</label>' +
+      (gateway === 'disabled'
+        ? ''
+        : '<label><input type="radio" name="mode" value="RAZORPAY"> Razorpay · UPI / Cards / Netbanking ' +
+          (gateway === 'live' ? '' : gateway === 'mock' ? '(Mock · no charge)' : '(Test mode)') +
+          '</label>') +
+      '<button class="lg-primary" id="place-order">Place COD order</button></form>'
   );
 }
 async function orders() {
@@ -320,19 +332,19 @@ function track(o) {
       o.paymentMode +
       ' · ' +
       o.paymentStatus +
-      '</b><p>' +
-      esc(o.courierPartner) +
-      ' ' +
-      esc(o.courierTrackingId) +
-      '</p>' +
+      '</b>' +
+      courier(o) +
+      (o.paymentMode === 'RAZORPAY' && o.orderStatus === 'placed' && gateway !== 'disabled'
+        ? button('Continue payment', 'pay:' + o._id, 'lg-primary')
+        : '') +
       support('Help with order ' + o.orderNumber) +
       button('All orders', 'orders')
   );
   if (!['cancelled', 'delivered'].includes(o.orderStatus))
     watch = setInterval(async () => {
       try {
-        const next = await api('orders/' + o._id);
-        if (drawer.open && panel.querySelector('.lg-track') && next.orderStatus !== o.orderStatus)
+        const next = await api('orders/' + o._id + '/track');
+        if (drawer.open && panel.querySelector('.lg-track') && next.updatedAt !== o.updatedAt)
           track(next);
       } catch (e) {
         message.textContent = e.message;
@@ -369,6 +381,7 @@ async function submit(f) {
       customNote: l.customNote,
     })),
     deliveryAddress: {
+      ...(b.lat || b.lng ? { lat: b.lat ? +b.lat : null, lng: b.lng ? +b.lng : null } : {}),
       line1: b.line1,
       area: b.area,
       city: b.city,
@@ -393,6 +406,59 @@ async function submit(f) {
   bag = [];
   count();
   track(order);
+  if (order.paymentMode === 'RAZORPAY' && order.orderStatus === 'placed') await pay(order._id);
+}
+async function pay(orderId) {
+  clearInterval(watch);
+  const path = 'payments/razorpay/';
+  const data = await api(path + 'create-order', { orderId });
+  let result = data;
+  if (data.mode === 'mock') {
+    if (
+      !confirm(
+        'Mock payment · no money will be charged. Simulate payment of ' +
+          money(data.amount / 100) +
+          '?'
+      )
+    )
+      return;
+  } else {
+    if (!window.Razorpay)
+      await new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+        script.onload = resolve;
+        script.onerror = () => reject(Error('Could not load Razorpay. Retry from My orders.'));
+        document.head.append(script);
+      });
+    drawer.close();
+    try {
+      result = await new Promise((resolve) => {
+        const checkout = new window.Razorpay({
+          key: data.key,
+          amount: data.amount,
+          currency: data.currency,
+          order_id: data.razorpay_order_id,
+          name: 'Lavish Garlands',
+          handler: resolve,
+          modal: { ondismiss: () => resolve(null) },
+        });
+        checkout.open();
+      });
+    } finally {
+      if (!drawer.open) drawer.showModal();
+    }
+  }
+  if (!result) return track(await api('orders/' + orderId + '/track'));
+  const { razorpay_order_id, razorpay_payment_id, razorpay_signature } = result;
+  track(
+    await api(path + 'verify', {
+      orderId,
+      razorpay_order_id,
+      razorpay_payment_id,
+      razorpay_signature,
+    })
+  );
 }
 async function run(fn) {
   if (busy) return;
@@ -435,7 +501,8 @@ document.addEventListener('click', (e) => {
       count();
       drawer.close();
     }
-    if (op === 'track') track(await api('orders/' + id));
+    if (op === 'track') track(await api('orders/' + id + '/track'));
+    if (op === 'pay') await pay(id);
     if (['less', 'more'].includes(op)) {
       bag[id].qty = Math.min(99, bag[id].qty + (op === 'more' ? 1 : -1));
       bag = bag.filter((l) => l.qty);
@@ -449,6 +516,9 @@ panel.addEventListener('submit', (e) => {
   run(() => submit(e.target));
 });
 panel.addEventListener('input', (e) => {
+  if (e.target.name === 'mode')
+    el('#place-order').textContent =
+      e.target.value === 'COD' ? 'Place COD order' : 'Pay with Razorpay';
   if (e.target.name === 'pin') {
     const v = e.target.value;
     el('#pin-result').textContent =
@@ -464,6 +534,7 @@ el('#close-drawer').onclick = () => drawer.close();
 api('catalog.json')
   .then((data) => {
     online = data.online;
+    gateway = data.paymentMode || 'disabled';
     store = data.settings;
     products = data.products.sort((a, b) => Number(b.isFeatured) - Number(a.isFeatured));
     el('#find-flower').oninput = render;
