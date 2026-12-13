@@ -143,7 +143,7 @@ jobs:
           curl -fsS -X POST "https://api.cloudflare.com/client/v4/zones/${CF_ZONE_ID}/purge_cache" \
             -H "Authorization: Bearer ${CF_API_TOKEN}" \
             -H "Content-Type: application/json" \
-            --data '{"files":["https://lavishgarlands.com/","https://lavishgarlands.com/index.html","https://lavishgarlands.com/css/main.css","https://lavishgarlands.com/css/booking.css","https://lavishgarlands.com/js/catalog.js","https://lavishgarlands.com/js/canvas3d.js","https://lavishgarlands.com/js/delivery.js","https://lavishgarlands.com/js/storefront.js","https://lavishgarlands.com/js/booking.js","https://lavishgarlands.com/js/main.js","https://lavishgarlands.com/images/lavish-logo.webp"]}'
+            --data '{"files":["https://lavishgarlands.com/","https://lavishgarlands.com/index.html","https://lavishgarlands.com/admin","https://lavishgarlands.com/admin.html","https://lavishgarlands.com/css/main.css","https://lavishgarlands.com/css/booking.css","https://lavishgarlands.com/css/commerce.css","https://lavishgarlands.com/js/catalog.js","https://lavishgarlands.com/js/canvas3d.js","https://lavishgarlands.com/js/delivery.js","https://lavishgarlands.com/js/storefront.js","https://lavishgarlands.com/js/booking.js","https://lavishgarlands.com/js/main.js","https://lavishgarlands.com/js/client.js","https://lavishgarlands.com/js/shop.js","https://lavishgarlands.com/js/admin.js","https://lavishgarlands.com/images/lavish-logo.webp"]}'
 
       - name: Verify public domain release
         run: |

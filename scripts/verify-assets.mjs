@@ -69,11 +69,12 @@ for (const [rel, htmlContent] of textContents.entries()) {
     ) {
       continue;
     }
-    if (ref === '/') {
+    const cleanRef = ref.split(/[?#]/)[0];
+    if (cleanRef === '/') {
       htmlRefs.push('index.html');
       continue;
     }
-    const normalized = ref.startsWith('/') ? ref.slice(1) : ref;
+    const normalized = cleanRef.startsWith('/') ? cleanRef.slice(1) : cleanRef;
     if (
       !existsSync(join(DIST_DIR, normalized)) &&
       existsSync(join(DIST_DIR, `${normalized}.html`))
