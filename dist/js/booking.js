@@ -93,6 +93,7 @@ export function initBooking({ savedStore, onSavedChange }) {
   function refreshCart() {
     writeSessionCart(cart);
     basketButtons.forEach((btn) => {
+      btn.hidden = !cart.length;
       btn.textContent = `Cart (${cart.length})`;
     });
     cartLinesBox.replaceChildren();

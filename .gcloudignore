@@ -19,3 +19,7 @@ playwright.config.mjs
 .stylelintrc.json
 .htmlvalidate.json
 .editorconfig
+
+backend/
+
+build/

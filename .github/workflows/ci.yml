@@ -30,6 +30,17 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Install isolated API dependencies
+        run: npm ci --prefix backend
+
+      - name: Lint and exercise API
+        run: |
+          npm run lint --prefix backend
+          npm test --prefix backend
+
+      - name: Build storefront and verify KYC hashes
+        run: npm run build
+
       - name: Validate JavaScript syntax
         run: npm run lint:syntax
 
@@ -59,6 +70,9 @@ jobs:
 
       - name: Run Playwright responsive, functional & accessibility tests
         run: npm run test:e2e
+
+      - name: Verify commerce and protected pages in Chromium
+        run: node scripts/verify-commerce.mjs
 
       - name: Upload Playwright report on failure
         if: failure()
@@ -107,7 +121,7 @@ jobs:
           echo "CSS: $CSS_TYPE"
           echo "$CSS_TYPE" | grep -q '^200 text/css'
 
-          for route in /about /contact /privacy-policy /privacy /terms-and-conditions /terms /refund-policy /refund /cancellation-policy /shipping-policy /shipping; do
+          for route in /admin /health /about /contact /privacy-policy /privacy /terms-and-conditions /terms /refund-policy /refund /cancellation-policy /shipping-policy /shipping; do
             ROUTE_CODE=$(curl -fsS -o /dev/null -w '%{http_code}' "http://127.0.0.1:8080${route}")
             echo "Route ${route}: ${ROUTE_CODE}"
             test "$ROUTE_CODE" = "200"

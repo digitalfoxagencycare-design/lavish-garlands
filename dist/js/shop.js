@@ -1,0 +1,477 @@
+import {
+  api,
+  el,
+  esc,
+  money,
+  button,
+  input,
+  options,
+  key,
+  loginForm,
+  authenticate,
+  formData,
+  stages,
+  title,
+  lines,
+  formatAddress,
+} from './client.js';
+const drawer = el('#drawer'),
+  panel = el('#panel'),
+  message = el('#shop-message'),
+  grid = el('#florals');
+let products = [],
+  store,
+  online = false,
+  category = 'All',
+  signup = false,
+  afterLogin,
+  watch,
+  selected,
+  pin = '',
+  date = '',
+  slot = '',
+  busy = false;
+const saved = () => {
+  try {
+    return JSON.parse(sessionStorage.getItem('lg-bag')) || [];
+  } catch {
+    return [];
+  }
+};
+let bag = saved();
+const itemOf = (l) => products.find((p) => p.slug === l.slug);
+const count = () => {
+  sessionStorage.setItem('lg-bag', JSON.stringify(bag));
+  el('#shop-bag').textContent = 'Bag (' + bag.reduce((a, l) => a + l.qty, 0) + ')';
+};
+const image = (p) =>
+  '<img src="' + esc(p.images[0]) + '" alt="' + esc(p.name) + '" loading="lazy">';
+const support = (msg) =>
+  '<a class="lg-primary" target="_blank" rel="noopener" href="https://wa.me/' +
+  store.whatsapp +
+  '?text=' +
+  encodeURIComponent(msg) +
+  '">WhatsApp support</a>';
+function render() {
+  const q = el('#find-flower').value.trim().toLowerCase();
+  el('#categories').innerHTML = ['All', ...store.categories]
+    .map((c) => button(c, 'filter:' + c, c === category ? 'lg-selected' : ''))
+    .join('');
+  el('#shop h2').textContent = q
+    ? 'Search results'
+    : category === 'All'
+      ? 'Featured wedding garlands'
+      : category;
+  const items = products.filter(
+    (p) =>
+      (category === 'All' || p.category === category) &&
+      [p.name, p.category, ...p.tags].join(' ').toLowerCase().includes(q)
+  );
+  grid.innerHTML =
+    items
+      .map(
+        (p) =>
+          '<div class="lg-card"><button type="button" class="lg-detail" data-do="item:' +
+          esc(p.slug) +
+          '">' +
+          image(p) +
+          '<span>' +
+          esc(p.name) +
+          '</span></button><div class="lg-row"><b>' +
+          money(p.price) +
+          '</b>' +
+          button('+ Quick add', 'add:' + p.slug) +
+          '</div></div>'
+      )
+      .join('') || '<p>No matching flowers. Try another name.</p>';
+}
+function show(html) {
+  clearInterval(watch);
+  message.textContent = '';
+  panel.innerHTML = html;
+  if (!drawer.open) drawer.showModal();
+  drawer.scrollTop = 0;
+}
+function schedule() {
+  return (
+    input(
+      'pin',
+      'Hyderabad PIN code',
+      pin,
+      'required pattern="[0-9]{6}" inputmode="numeric" maxlength="6"'
+    ) +
+    '<output id="pin-result"></output>' +
+    input(
+      'date',
+      'Delivery date · IST',
+      date,
+      'type="date" min="' +
+        new Date(Date.now() + 19800000).toISOString().slice(0, 10) +
+        '" required'
+    ) +
+    '<label>Delivery slot<select name="slot">' +
+    options(store.deliverySlots, slot) +
+    '</select></label>'
+  );
+}
+function detail(p) {
+  selected = p;
+  show(
+    image(p) +
+      '<small>' +
+      esc(p.category) +
+      '</small><h2>' +
+      esc(p.name) +
+      '</h2><b>' +
+      money(p.price) +
+      '</b><p>' +
+      esc(p.description) +
+      '</p><p>' +
+      esc(p.freshnessNote) +
+      ' Allow ' +
+      p.leadTimeHours +
+      ' hours.</p><form id="detail">' +
+      schedule() +
+      input('note', 'Colour or length preference', '', 'maxlength="300"') +
+      '<button class="lg-primary">Add to bag</button></form>'
+  );
+}
+function add(p, note = '') {
+  const row = bag.find((l) => l.slug === p.slug && l.customNote === note);
+  if (row) row.qty = Math.min(99, row.qty + 1);
+  else bag.push({ slug: p.slug, qty: 1, customNote: note });
+  count();
+  cart();
+}
+const subtotal = () => bag.reduce((s, l) => s + l.qty * itemOf(l).price, 0);
+function summary() {
+  const sum = subtotal(),
+    fee = sum >= store.freeDeliveryThreshold ? 0 : store.deliveryFee;
+  return (
+    '<div class="lg-summary"><p>Flowers · ' +
+    money(sum) +
+    '<br>Delivery · ' +
+    money(fee) +
+    '</p><strong>Total ' +
+    money(sum + fee) +
+    '</strong></div>'
+  );
+}
+function cart() {
+  const missing = bag.some((l) => !itemOf(l));
+  show(
+    '<h2>Your bag</h2>' +
+      bag
+        .map((l, i) => {
+          const p = itemOf(l);
+          return (
+            '<div class="lg-line">' +
+            (p ? image(p) : '') +
+            '<div><b>' +
+            esc(p?.name || 'Unavailable') +
+            '</b><p>' +
+            esc(l.customNote) +
+            '</p>' +
+            button('−', 'less:' + i) +
+            ' ' +
+            l.qty +
+            ' ' +
+            button('+', 'more:' + i) +
+            '</div><b>' +
+            (p ? money(p.price * l.qty) : '') +
+            '</b></div>'
+          );
+        })
+        .join('') +
+      (!bag.length
+        ? '<p>Your bag is empty.</p>'
+        : missing
+          ? '<p>Remove unavailable flowers before checkout.</p>'
+          : summary() +
+            (online
+              ? button('Checkout', 'checkout', 'lg-primary')
+              : support(
+                  'Please confirm availability for ' +
+                    bag.map((l) => l.qty + ' × ' + itemOf(l).name + ' ' + l.customNote).join(', ') +
+                    ' ' +
+                    date +
+                    ' ' +
+                    slot +
+                    ' ' +
+                    pin
+                ))) +
+      button('Continue shopping', 'close')
+  );
+}
+function identity() {
+  show(
+    '<h2>' +
+      (signup ? 'Create account' : 'Welcome back') +
+      '</h2>' +
+      loginForm(signup) +
+      button(signup ? 'Already registered? Sign in' : 'Create an account', 'switch')
+  );
+}
+async function authorized(next) {
+  afterLogin = next;
+  if (!online) return show('<h2>Order support</h2>' + support('I need help with my order.'));
+  if (!sessionStorage.getItem(key)) return identity();
+  try {
+    await next(await api('me'));
+  } catch (e) {
+    if (!sessionStorage.getItem(key)) identity();
+    else throw e;
+  }
+}
+function checkout(user) {
+  const a = user.addresses[0] || {};
+  pin = pin || a.pincode || '';
+  show(
+    '<h2>Delivery details</h2><p>' +
+      esc(user.name) +
+      ' · ' +
+      esc(user.phone) +
+      '</p><form id="pay">' +
+      input('line1', 'House, street or venue', a.line1) +
+      input('landmark', 'Landmark', a.landmark, 'maxlength="120"') +
+      input('area', 'Area', a.area) +
+      input('city', 'City', a.city || 'Hyderabad') +
+      schedule() +
+      '<label><input type="checkbox" name="save"> Save address</label><h3>Order summary</h3>' +
+      bag
+        .map(
+          (l) =>
+            '<div>' +
+            l.qty +
+            ' × ' +
+            esc(itemOf(l).name) +
+            ' · ' +
+            money(l.qty * itemOf(l).price) +
+            '</div>'
+        )
+        .join('') +
+      summary() +
+      '<label><input type="radio" name="mode" value="COD" checked> Cash on delivery</label><label><input type="radio" name="mode" value="RAZORPAY" disabled> Razorpay · coming soon</label><button class="lg-primary">Place COD order</button></form>'
+  );
+}
+async function orders() {
+  const rows = (await api('orders')).reverse();
+  const pending = JSON.parse(sessionStorage.getItem('lg-pending') || 'null');
+  if (pending && rows.some((o) => o.requestKey === pending.requestKey)) {
+    sessionStorage.removeItem('lg-pending');
+    bag = [];
+    count();
+  }
+  show(
+    '<div class="lg-row"><h2>My orders</h2>' +
+      button('Sign out', 'logout') +
+      '</div>' +
+      (rows
+        .map(
+          (o) =>
+            '<div class="lg-summary"><b>' +
+            esc(o.orderNumber) +
+            ' · ' +
+            money(o.total) +
+            '</b><p>' +
+            esc(o.deliveryDate) +
+            ' · ' +
+            esc(o.deliverySlot) +
+            '</p>' +
+            button('Track · ' + title(o.orderStatus), 'track:' + o._id) +
+            '</div>'
+        )
+        .join('') || '<p>No orders yet.</p>')
+  );
+}
+function track(o) {
+  show(
+    '<small>' +
+      esc(o.orderNumber) +
+      '</small><h2>' +
+      title(o.orderStatus) +
+      '</h2><p>' +
+      esc(o.deliveryDate) +
+      ' · ' +
+      esc(o.deliverySlot) +
+      '</p><p>' +
+      formatAddress(o.deliveryAddress) +
+      '</p><ol class="lg-track">' +
+      (o.orderStatus === 'cancelled' ? o.statusHistory.map((h) => h.status) : stages)
+        .map((s) => {
+          const h = o.statusHistory.find((v) => v.status === s);
+          return (
+            '<li class="' +
+            (h ? 'lg-done' : '') +
+            '">' +
+            title(s) +
+            (h
+              ? ' · ' + new Date(h.at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })
+              : '') +
+            '</li>'
+          );
+        })
+        .join('') +
+      '</ol>' +
+      lines(o) +
+      '<b>' +
+      money(o.total) +
+      ' · ' +
+      o.paymentMode +
+      ' · ' +
+      o.paymentStatus +
+      '</b><p>' +
+      esc(o.courierPartner) +
+      ' ' +
+      esc(o.courierTrackingId) +
+      '</p>' +
+      support('Help with order ' + o.orderNumber) +
+      button('All orders', 'orders')
+  );
+  if (!['cancelled', 'delivered'].includes(o.orderStatus))
+    watch = setInterval(async () => {
+      try {
+        const next = await api('orders/' + o._id);
+        if (drawer.open && panel.querySelector('.lg-track') && next.orderStatus !== o.orderStatus)
+          track(next);
+      } catch (e) {
+        message.textContent = e.message;
+      }
+    }, 12000);
+}
+async function submit(f) {
+  if (f.id === 'identity') return afterLogin(await authenticate(f, signup, 'customer'));
+  const b = formData(f);
+  pin = b.pin;
+  date = b.date;
+  slot = b.slot;
+  if (!store.pincodes.includes(pin)) throw Error('This PIN is outside our delivery area.');
+  const start = Date.parse(
+    date +
+      'T' +
+      ['06', '09', '13', '17'][
+        ['Morning', 'Midday', 'Afternoon', 'Evening'].indexOf(slot.split(' ')[0])
+      ] +
+      ':00:00+05:30'
+  );
+  const hours =
+    f.id === 'detail'
+      ? selected.leadTimeHours
+      : Math.max(...bag.map((l) => itemOf(l).leadTimeHours));
+  if (!(start >= Date.now() + hours * 3600000))
+    throw Error('Please allow ' + hours + ' hours before the slot begins.');
+  if (f.id === 'detail') return add(selected, b.note);
+  const payload = {
+    items: bag.map((l) => ({
+      productId: itemOf(l)._id,
+      qty: l.qty,
+      price: itemOf(l).price,
+      customNote: l.customNote,
+    })),
+    deliveryAddress: {
+      line1: b.line1,
+      area: b.area,
+      city: b.city,
+      landmark: b.landmark,
+      pincode: pin,
+    },
+    deliveryDate: date,
+    deliverySlot: slot,
+    paymentMode: b.mode,
+    saveAddress: !!b.save,
+  };
+  const pending = JSON.parse(sessionStorage.getItem('lg-pending') || 'null');
+  if (pending && JSON.stringify(pending.payload) !== JSON.stringify(payload))
+    throw Error('Check My orders before changing a pending checkout.');
+  const requestKey = pending?.requestKey || crypto.randomUUID();
+  sessionStorage.setItem('lg-pending', JSON.stringify({ payload, requestKey }));
+  const order = await api('orders', { ...payload, requestKey }).catch((e) => {
+    if (e.definite) sessionStorage.removeItem('lg-pending');
+    throw e;
+  });
+  sessionStorage.removeItem('lg-pending');
+  bag = [];
+  count();
+  track(order);
+}
+async function run(fn) {
+  if (busy) return;
+  busy = true;
+  message.textContent = '';
+  try {
+    await fn();
+  } catch (e) {
+    if (!drawer.open) show('<h2>Store update</h2>');
+    message.textContent = e.message;
+  } finally {
+    busy = false;
+  }
+}
+document.addEventListener('click', (e) => {
+  const action = e.target.closest('[data-do]')?.dataset.do;
+  if (!action) return;
+  run(async () => {
+    const [op, id] = action.split(':');
+    if (op === 'filter') {
+      category = action.slice(7);
+      render();
+    }
+    if (op === 'item') detail(products.find((p) => p.slug === id));
+    if (op === 'add') add(products.find((p) => p.slug === id));
+    if (op === 'close') drawer.close();
+    if (op === 'checkout') await authorized(checkout);
+    if (op === 'switch') {
+      signup = !signup;
+      identity();
+    }
+    if (op === 'orders') await authorized(orders);
+    if (op === 'logout') {
+      sessionStorage.removeItem(key);
+      sessionStorage.removeItem('lg-pending');
+      pin = '';
+      date = '';
+      slot = '';
+      bag = [];
+      count();
+      drawer.close();
+    }
+    if (op === 'track') track(await api('orders/' + id));
+    if (['less', 'more'].includes(op)) {
+      bag[id].qty = Math.min(99, bag[id].qty + (op === 'more' ? 1 : -1));
+      bag = bag.filter((l) => l.qty);
+      count();
+      cart();
+    }
+  });
+});
+panel.addEventListener('submit', (e) => {
+  e.preventDefault();
+  run(() => submit(e.target));
+});
+panel.addEventListener('input', (e) => {
+  if (e.target.name === 'pin') {
+    const v = e.target.value;
+    el('#pin-result').textContent =
+      v.length === 6
+        ? store.pincodes.includes(v)
+          ? 'Delivery available'
+          : 'Outside our delivery area'
+        : '';
+  }
+});
+drawer.onclose = () => clearInterval(watch);
+el('#close-drawer').onclick = () => drawer.close();
+api('catalog.json')
+  .then((data) => {
+    online = data.online;
+    store = data.settings;
+    products = data.products.sort((a, b) => Number(b.isFeatured) - Number(a.isFeatured));
+    el('#find-flower').oninput = render;
+    el('#account').onclick = () => run(() => authorized(orders));
+    el('#shop-bag').onclick = cart;
+    count();
+    render();
+  })
+  .catch(() => {
+    grid.textContent = 'Please contact our florist for today’s collection.';
+  });

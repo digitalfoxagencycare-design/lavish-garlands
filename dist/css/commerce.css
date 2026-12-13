@@ -1,0 +1,414 @@
+#shop,
+.lg {
+  color: #431523;
+
+  --wine: #691330;
+  --line: #eadcd5;
+}
+
+#shop {
+  background: #fffaf4;
+}
+
+.lg * {
+  box-sizing: border-box;
+  min-width: 0;
+}
+
+.lg :is(button, input, select, textarea, .lg-primary),
+#account,
+#shop-bag {
+  min-height: 44px;
+  padding: 10px 15px;
+  border: 1px solid #dbc7bf;
+  border-radius: 14px;
+  font: inherit;
+  line-height: 1.3;
+  background: white;
+  color: #59162a;
+}
+
+.lg :is(button, a):hover {
+  box-shadow: 0 3px 15px #58192922;
+}
+
+.lg button:disabled {
+  cursor: not-allowed;
+  opacity: 0.65;
+}
+
+.lg :is(.lg-primary, .lg-selected),
+#shop-bag {
+  display: inline-block;
+  background: var(--wine, #691330);
+  color: white;
+  border-color: #691330;
+  text-decoration: none;
+  text-align: center;
+}
+
+.lg-row {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+.lg-chips {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 16px 0 24px;
+}
+
+.lg-chips button {
+  white-space: nowrap;
+  flex: none;
+  border-radius: 50px;
+}
+
+.lg-products {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 26px 18px;
+}
+
+.lg-card {
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.lg-card .lg-detail {
+  display: block;
+  padding: 0;
+  border: none;
+  text-align: left;
+  font:
+    22px/1.18 Georgia,
+    serif;
+}
+
+.lg-detail span {
+  display: block;
+  padding: 16px 14px 8px;
+  overflow-wrap: anywhere;
+}
+
+.lg-card img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1/1.05;
+  object-fit: cover;
+  transition: filter 0.3s;
+}
+
+.lg-card:hover img {
+  filter: saturate(1.12);
+}
+
+.lg-card .lg-row {
+  padding: 10px 14px 16px;
+  font-size: 16px;
+}
+
+.lg-card .lg-row button {
+  background: #f8eee6;
+  border: none;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.lg h2 {
+  font:
+    normal clamp(30px, 4vw, 49px)/1.1 Georgia,
+    serif;
+  letter-spacing: -0.035em;
+  margin: 12px 0;
+}
+
+.lg h3 {
+  font:
+    normal 24px Georgia,
+    serif;
+  margin: 12px 0;
+}
+
+.lg form,
+.lg label {
+  display: grid;
+  gap: 12px;
+}
+
+.lg label {
+  gap: 4px;
+  font-size: 14px;
+}
+
+.lg label:has(input[type='checkbox']),
+.lg label:has(input[type='radio']) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.lg input[type='checkbox'],
+.lg input[type='radio'] {
+  width: 20px;
+  margin: 0;
+  accent-color: #691330;
+}
+
+.lg form :is(input, select, textarea) {
+  width: 100%;
+}
+
+.lg output {
+  display: block;
+  color: #8b1830;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+#drawer {
+  margin: 0 0 0 auto;
+  width: min(490px, 100%);
+  max-width: 100%;
+  height: 100dvh;
+  max-height: 100dvh;
+  border: 0;
+  padding: 0 22px 36px;
+  background: #fffaf4;
+  overflow-wrap: anywhere;
+}
+
+#drawer::backdrop {
+  background: #32111f66;
+  backdrop-filter: blur(4px);
+}
+
+.lg-top {
+  position: sticky;
+  top: 0;
+  background: #fffaf4;
+  z-index: 2;
+  padding: 16px 0;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 18px;
+}
+
+#panel > img {
+  width: 100%;
+  max-height: 38vh;
+  object-fit: cover;
+  border-radius: 18px;
+}
+
+#panel > button,
+#panel > a {
+  width: 100%;
+  margin: 6px 0;
+}
+
+#shop-message:not(:empty) {
+  position: sticky;
+  bottom: 4px;
+  background: #fff0ed;
+  padding: 10px;
+}
+
+.lg-summary {
+  padding: 18px;
+  background: #f5eae2;
+  margin: 16px 0;
+  border-radius: 16px;
+}
+
+.lg-line {
+  display: grid;
+  grid-template-columns: 66px 1fr auto;
+  gap: 12px;
+  padding: 15px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.lg-line img,
+.lg-thumb {
+  width: 64px;
+  height: 74px;
+  border-radius: 12px;
+  object-fit: cover;
+}
+
+.lg-track {
+  padding-left: 24px;
+}
+
+.lg-track li {
+  padding: 9px 0;
+  color: #665758;
+}
+
+.lg-track .lg-done {
+  color: #216046;
+  font-weight: 600;
+}
+
+.lg-admin-link {
+  display: block;
+  text-align: center;
+  padding: 14px;
+  color: #651b37;
+}
+
+nav .basket[hidden] {
+  display: none;
+}
+
+nav div {
+  gap: 18px;
+}
+
+@media (max-width: 1150px) {
+  nav div {
+    display: none;
+  }
+
+  .lg-products {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 720px) {
+  .lg-products {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  .lg-card .lg-detail {
+    font-size: 18px;
+  }
+
+  .lg-card .lg-row {
+    padding: 10px;
+    gap: 6px;
+  }
+
+  .lg-card .lg-row button {
+    width: 100%;
+    padding: 8px;
+  }
+
+  .lg-detail span {
+    padding: 12px 10px 0;
+  }
+
+  #find-flower {
+    width: 100%;
+  }
+
+  nav {
+    gap: 4px;
+    padding: 7px 10px;
+  }
+
+  #account,
+  #shop-bag {
+    font-size: 12px;
+    padding: 8px;
+  }
+
+  .brand img {
+    width: clamp(80px, 28vw, 125px);
+    object-fit: contain;
+  }
+}
+
+.lg-admin {
+  margin: 0;
+  background: #fbf7f2;
+  font:
+    15px/1.5 system-ui,
+    sans-serif;
+}
+
+.lg-admin main {
+  max-width: 1220px;
+  margin: auto;
+  padding: 20px 5% 80px;
+}
+
+.lg-login {
+  max-width: 435px;
+  margin: 9vh auto;
+  padding: 28px;
+  background: white;
+  border-radius: 24px;
+  border: 1px solid var(--line);
+}
+
+.lg-admin .lg-top img {
+  width: 135px;
+}
+
+.lg-admin .lg-top {
+  background: #fbf7f2;
+}
+
+.lg-kpi,
+.lg-list {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr));
+  margin: 18px 0;
+}
+
+.lg-kpi {
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+}
+
+.lg-box {
+  background: white;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--line);
+  padding: 18px;
+  border-radius: 17px;
+}
+
+.lg-box strong {
+  display: block;
+  font:
+    32px Georgia,
+    serif;
+  margin-top: 12px;
+}
+
+.lg-box:first-child strong {
+  color: var(--wine);
+}
+
+.lg-admin form {
+  max-width: 700px;
+}
+
+.lg-admin details {
+  margin: 12px 0;
+}
+
+.lg-admin summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+#feedback-admin:not(:empty) {
+  position: sticky;
+  top: 88px;
+  padding: 12px;
+  background: #ffeace;
+  z-index: 3;
+}

@@ -10,3 +10,6 @@ dist/images/
 *.jpeg
 *.jpg
 *.svg
+
+build/
+backend/package-lock.json

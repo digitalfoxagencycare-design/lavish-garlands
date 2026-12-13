@@ -15,6 +15,8 @@
     <link rel="preload" as="image" href="images/e86f4936fac7c4.jpeg" fetchpriority="high" />
     <link rel="stylesheet" href="css/main.css" />
     <link rel="stylesheet" href="css/booking.css" />
+    <link rel="stylesheet" href="/css/commerce.css" />
+    <link rel="preload" href="/api/v1/catalog.json" as="fetch" crossorigin="anonymous" />
   </head>
   <body>
     <nav>
@@ -33,7 +35,8 @@
         <a href="#custom">Bouquets</a>
         <a href="#contact">Contact</a>
       </div>
-      <a class="cta" href="#delivery">Delivery ↗</a>
+      <button type="button" id="account">My orders</button
+      ><button type="button" class="cta" id="shop-bag">Bag (0)</button>
       <button type="button" class="basket">Cart (0)</button>
     </nav>
 
@@ -57,6 +60,27 @@
       </div>
     </header>
 
+    <section id="shop" class="lg">
+      <small>Handcrafted in Ghatkesar</small>
+      <div class="lg-row">
+        <h2>Featured wedding garlands</h2>
+        <input
+          type="search"
+          id="find-flower"
+          aria-label="Search flowers"
+          placeholder="Search flowers or occasions"
+        />
+      </div>
+      <div class="lg-chips" id="categories"></div>
+      <div id="florals" class="lg-products" aria-live="polite"></div>
+    </section>
+    <dialog id="drawer" class="lg" aria-label="Your flowers">
+      <div class="lg-row lg-top">
+        <b>Lavish Garlands</b><button id="close-drawer" type="button">Close</button>
+      </div>
+      <div id="panel"></div>
+      <output id="shop-message" aria-live="polite"></output>
+    </dialog>
     <section id="delivery">
       <small>Hyderabad delivery</small>
       <h2>When do you need your flowers?</h2>
@@ -90,11 +114,11 @@
       <a id="direct" href="https://wa.me/919133886666">Ask the florist on WhatsApp ↗</a>
     </section>
 
-    <section id="shop">
+    <section id="consult">
       <small>The florist’s selection</small>
       <div class="row">
-        <h2>Shop the collection</h2>
-        <a href="https://lavishgarlands.lentlosites.com/shop">Visit live shop ↗</a>
+        <h2>Custom wedding enquiries</h2>
+        <a href="#shop">Shop online</a>
       </div>
       <div class="grid" id="products"></div>
       Listed prices are for individual garlands. Confirm pair pricing and delivery with the florist.
@@ -364,6 +388,8 @@
       >
     </dialog>
 
+    <a class="lg-admin-link" href="/admin">Store administration</a>
     <script type="module" src="js/main.js"></script>
+    <script type="module" src="/js/shop.js"></script>
   </body>
 </html>

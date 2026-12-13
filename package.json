@@ -14,7 +14,9 @@
     "format:check": "prettier --check .",
     "format:write": "prettier --write .",
     "test:e2e": "playwright test",
-    "check": "npm run lint:syntax && npm run lint:js && npm run lint:css && npm run lint:html && npm run format:check && npm run lint:assets && npm run lint:secrets"
+    "check": "npm run lint:syntax && npm run lint:js && npm run lint:css && npm run lint:html && npm run format:check && npm run lint:assets && npm run lint:secrets",
+    "build": "node scripts/build.mjs",
+    "demo": "cd backend && node server.js --demo"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.10.2",
