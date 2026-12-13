@@ -43,6 +43,10 @@ export function appFor(
   const app = express(),
     api = express.Router();
   app.disable('x-powered-by');
+  // Hops between the API and the real client (Cloudflare Worker -> Cloud Run -> API = 2).
+  const hops = env.TRUST_PROXY_HOPS ?? (process.env.NODE_ENV === 'production' ? '2' : '0');
+  check(/^\d$/.test(String(hops)), 'TRUST_PROXY_HOPS must be a number from 0 to 9');
+  app.set('trust proxy', Number(hops) || false);
   app.get(['/health', '/healthz'], (req, res) => res.type('text').send('ok'));
   app.use('/api/v1', api);
   api.use(

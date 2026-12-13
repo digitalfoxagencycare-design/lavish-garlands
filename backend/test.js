@@ -644,3 +644,26 @@ test('A failed gateway refund is released for an idempotent retry', async (t) =>
   assert.ok(sent.every((g) => g.headers['X-Refund-Idempotency'] === 'refund-' + orderId));
   assert.equal((await call(refund, a, {})).status, 409);
 });
+
+test('Login rate limits are per client IP behind trusted proxies', async (t) => {
+  const db = await database('memory');
+  const secret = randomBytes(40).toString('hex');
+  assert.throws(() => appFor(db, { secret, env: { TRUST_PROXY_HOPS: 'x' } }));
+  const server = appFor(db, { secret, env: { TRUST_PROXY_HOPS: '1' } }).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(async () => {
+    server.close();
+    await db.close();
+  });
+  const login = async (ip) =>
+    (
+      await fetch('http://127.0.0.1:' + server.address().port + '/api/v1/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': ip },
+        body: JSON.stringify({ phone: '9000000099', password: 'wrong-password-123' }),
+      })
+    ).status;
+  for (let i = 0; i < 8; i++) assert.equal(await login('203.0.113.1'), 401);
+  assert.equal(await login('203.0.113.1'), 429);
+  assert.equal(await login('203.0.113.2'), 401);
+});
