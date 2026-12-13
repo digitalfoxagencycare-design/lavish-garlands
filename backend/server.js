@@ -72,6 +72,7 @@ export function appFor(
       },
     })
   );
+  api.get(['/health', '/healthz'], (req, res) => res.type('text').send('ok'));
   api.use('/auth', authLimit(20));
   api.use(['/auth/otp', '/auth/pin'], authLimit(4));
   api.post(['/auth/login', '/auth/pin', '/auth/signup'], authLimit(8), async (req, res) => {

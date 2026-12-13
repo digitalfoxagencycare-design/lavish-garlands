@@ -1,14 +1,12 @@
 import { randomBytes } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { database } from './db.js';
 import { hash, check } from './security.js';
-const catalog = JSON.parse(
-  readFileSync(new URL('../dist/api/v1/catalog.json', import.meta.url), 'utf8').replace(
-    /^\uFEFF/,
-    ''
-  )
-);
+const catalogFile = new URL('../dist/api/v1/catalog.json', import.meta.url);
+const catalog = existsSync(catalogFile)
+  ? JSON.parse(readFileSync(catalogFile, 'utf8').replace(/^\uFEFF/, ''))
+  : { settings: {}, products: [] };
 export async function seed(db, demo = false) {
   check(!demo || process.env.NODE_ENV !== 'production', 'Demo disabled');
   const phone = demo ? '9000000099' : process.env.ADMIN_PHONE;
