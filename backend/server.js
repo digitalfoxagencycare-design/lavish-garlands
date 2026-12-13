@@ -33,13 +33,24 @@ export function appFor(
   db,
   {
     secret = process.env.JWT_SECRET,
-    origin = process.env.WEB_ORIGIN || 'https://lavishgarlands.com',
+    origin = process.env.ALLOWED_ORIGINS ||
+      process.env.WEB_ORIGIN ||
+      'https://lavishgarlands.com,https://admin.lavishgarlands.com',
     clock = () => new Date(),
     env = process.env,
     sandbox = false,
   } = {}
 ) {
   check(secret?.length >= 32 && !secret.startsWith('<'), 'Set JWT_SECRET');
+  const allowedOrigins = new Set(
+    [
+      ...(Array.isArray(origin) ? origin : String(origin).split(',')),
+      ...String(env.ALLOWED_ORIGINS || '').split(','),
+      'https://localhost',
+    ]
+      .map((v) => v.trim())
+      .filter(Boolean)
+  );
   const app = express(),
     api = express.Router();
   app.disable('x-powered-by');
@@ -53,7 +64,7 @@ export function appFor(
     helmet(),
     cors({
       origin: (value, cb) =>
-        !value || value === origin || value === 'https://localhost'
+        !value || allowedOrigins.has(value)
           ? cb(null, true)
           : cb(Object.assign(Error('Origin refused'), { status: 403 })),
       methods: ['GET', 'POST', 'PATCH', 'DELETE'],

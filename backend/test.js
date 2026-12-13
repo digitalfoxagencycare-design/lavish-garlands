@@ -62,6 +62,19 @@ test('Lavish D2C API lifecycle', async (t) => {
   });
   assert.equal(native.status, 204);
   assert.equal(native.headers.get('access-control-allow-origin'), 'https://localhost');
+  const adminCors = await fetch(base + 'products', {
+    method: 'OPTIONS',
+    headers: {
+      Origin: 'https://admin.lavishgarlands.com',
+      'Access-Control-Request-Method': 'POST',
+      'Access-Control-Request-Headers': 'Authorization,Content-Type',
+    },
+  });
+  assert.equal(adminCors.status, 204);
+  assert.equal(
+    adminCors.headers.get('access-control-allow-origin'),
+    'https://admin.lavishgarlands.com'
+  );
   assert.equal(
     (await fetch(base + 'products', { headers: { Origin: 'https://localhost.invalid' } })).status,
     403

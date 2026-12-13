@@ -17,7 +17,7 @@ import {
   lines,
   formatAddress,
   courier,
-} from './client.js';
+} from './client.js?v=20261213b';
 const root = el('#workspace'),
   msg = el('#feedback-admin');
 const pages = ['Dashboard', 'Orders', 'Products', 'Customers', 'Settings'];

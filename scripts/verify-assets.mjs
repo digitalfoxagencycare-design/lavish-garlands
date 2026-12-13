@@ -94,7 +94,7 @@ for (const [rel, content] of textContents.entries()) {
     jsRefs.push(match[1]);
   }
   for (const match of content.matchAll(/from\s+['"]\.\/([^'"]+)['"]/g)) {
-    jsRefs.push(posix.join('js', match[1]));
+    jsRefs.push(posix.join('js', match[1].split(/[?#]/)[0]));
   }
 }
 

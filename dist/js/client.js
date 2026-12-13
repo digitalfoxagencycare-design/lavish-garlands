@@ -29,7 +29,10 @@ const endpoint = document.querySelector('meta[name="lavish-api"]')?.content || '
 export function imageUrl(path) {
   return path.startsWith('/api/v1/photos/') ? endpoint + path.slice(7) : path;
 }
-export const key = location.pathname.startsWith('/admin') ? 'lg-admin' : 'lg-customer';
+export const key =
+  location.pathname.startsWith('/admin') || location.hostname.startsWith('admin.')
+    ? 'lg-admin'
+    : 'lg-customer';
 export async function api(path, body, method = body ? 'POST' : 'GET') {
   const headers = {},
     token = sessionStorage.getItem(key);
