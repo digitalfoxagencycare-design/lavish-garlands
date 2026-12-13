@@ -13,3 +13,9 @@ backend/.env*
 !backend/.env.example
 
 build/
+apps/*/www/
+!apps/*/.env.production.example
+*.jks
+*.keystore
+**/keystore.properties
+**/local.properties

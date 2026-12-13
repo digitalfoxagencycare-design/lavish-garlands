@@ -24,17 +24,23 @@ export const button = (label, action, cls = '') =>
   esc(label) +
   '</button>';
 export const formData = (f) => Object.fromEntries(new FormData(f));
+export const mobile = document.documentElement.dataset.app;
+const endpoint = document.querySelector('meta[name="lavish-api"]')?.content || '/api/v1';
+export function imageUrl(path) {
+  return path.startsWith('/api/v1/photos/') ? endpoint + path.slice(7) : path;
+}
 export const key = location.pathname.startsWith('/admin') ? 'lg-admin' : 'lg-customer';
 export async function api(path, body, method = body ? 'POST' : 'GET') {
   const headers = {},
     token = sessionStorage.getItem(key);
   if (token) headers.Authorization = 'Bearer ' + token;
   if (body) headers['Content-Type'] = body instanceof Blob ? body.type : 'application/json';
-  const response = await fetch('/api/v1/' + path, {
+  const response = await fetch(endpoint + '/' + path, {
     method,
     headers,
     body: body instanceof Blob ? body : JSON.stringify(body),
     cache: 'no-store',
+    redirect: 'error',
     signal: AbortSignal.timeout(20000),
   });
   if (response.status === 401) sessionStorage.removeItem(key);

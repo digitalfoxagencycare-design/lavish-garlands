@@ -1,5 +1,7 @@
 import {
   api,
+  imageUrl,
+  mobile,
   el,
   esc,
   money,
@@ -47,7 +49,11 @@ const count = () => {
   el('#shop-bag').textContent = 'Bag (' + bag.reduce((a, l) => a + l.qty, 0) + ')';
 };
 const image = (p) =>
-  '<img src="' + esc(p.images[0]) + '" alt="' + esc(p.name) + '" loading="lazy">';
+  '<img crossorigin="anonymous" src="' +
+  esc(imageUrl(p.images[0])) +
+  '" alt="' +
+  esc(p.name) +
+  '" loading="lazy">';
 const support = (msg) =>
   '<a class="lg-primary" target="_blank" rel="noopener" href="https://wa.me/' +
   store.whatsapp +
@@ -432,6 +438,7 @@ async function pay(orderId) {
         document.head.append(script);
       });
     drawer.close();
+    const dismissal = new AbortController();
     try {
       result = await new Promise((resolve) => {
         const checkout = new window.Razorpay({
@@ -443,9 +450,19 @@ async function pay(orderId) {
           handler: resolve,
           modal: { ondismiss: () => resolve(null) },
         });
+        if (mobile)
+          document.addEventListener(
+            'dismiss-payment',
+            () => {
+              checkout.close();
+              resolve(null);
+            },
+            { signal: dismissal.signal }
+          );
         checkout.open();
       });
     } finally {
+      dismissal.abort();
       if (!drawer.open) drawer.showModal();
     }
   }
@@ -531,17 +548,46 @@ panel.addEventListener('input', (e) => {
 });
 drawer.onclose = () => clearInterval(watch);
 el('#close-drawer').onclick = () => drawer.close();
+export function openProfile() {
+  return run(() =>
+    authorized((user) =>
+      show(
+        '<h2>My account</h2><p><b>' +
+          esc(user.name) +
+          '</b><br>' +
+          esc(user.phone) +
+          '<br>' +
+          esc(user.email) +
+          '</p><h3>Saved addresses</h3>' +
+          (user.addresses
+            .map((a) => '<p>' + esc(a.label) + ' · ' + formatAddress(a) + '</p>')
+            .join('') || '<p>Save a delivery address during checkout.</p>') +
+          button('My orders', 'orders') +
+          button('Sign out', 'logout') +
+          support('I need help with my account.')
+      )
+    )
+  );
+}
 api('catalog.json')
+  .catch(async (error) => {
+    if (mobile !== 'customer') throw error;
+    const catalog = await (await fetch('/api/v1/catalog.json')).json();
+    return { ...catalog, online: false };
+  })
   .then((data) => {
     online = data.online;
     gateway = data.paymentMode || 'disabled';
     store = data.settings;
+    if (mobile && !online) el('#app-notice').hidden = false;
     products = data.products.sort((a, b) => Number(b.isFeatured) - Number(a.isFeatured));
     el('#find-flower').oninput = render;
     el('#account').onclick = () => run(() => authorized(orders));
     el('#shop-bag').onclick = cart;
     count();
     render();
+    if (mobile)
+      document.querySelectorAll('#mobile-tabs button').forEach((b) => (b.disabled = false));
   })
   .catch(() => {
     grid.textContent = 'Please contact our florist for today’s collection.';

@@ -52,6 +52,20 @@ test('Lavish D2C API lifecycle', async (t) => {
     assert.equal(res.status, status, path + ' ' + (response.error || ''));
     return response;
   }
+  const native = await fetch(base + 'products', {
+    method: 'OPTIONS',
+    headers: {
+      Origin: 'https://localhost',
+      'Access-Control-Request-Method': 'GET',
+      'Access-Control-Request-Headers': 'Authorization',
+    },
+  });
+  assert.equal(native.status, 204);
+  assert.equal(native.headers.get('access-control-allow-origin'), 'https://localhost');
+  assert.equal(
+    (await fetch(base + 'products', { headers: { Origin: 'https://localhost.invalid' } })).status,
+    403
+  );
   const a = (await req('auth/login', null, admin)).token;
   const account = {
     name: 'Sample customer',

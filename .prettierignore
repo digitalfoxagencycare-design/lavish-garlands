@@ -13,3 +13,6 @@ dist/images/
 
 build/
 backend/package-lock.json
+apps/*/android/
+apps/*/www/
+apps/*/package-lock.json

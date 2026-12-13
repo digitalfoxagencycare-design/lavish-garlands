@@ -41,6 +41,14 @@ jobs:
       - name: Build storefront and verify KYC hashes
         run: npm run build
 
+      - name: Build and sync both Capacitor 8 Android projects
+        env:
+          CAPACITOR_DISABLE_TELEMETRY: '1'
+        run: |
+          for role in customer admin; do
+            (cd "apps/${role}-android" && npm ci && npm run build && npx --no-install cap sync android)
+          done
+
       - name: Validate JavaScript syntax
         run: npm run lint:syntax
 
@@ -73,6 +81,9 @@ jobs:
 
       - name: Verify commerce and protected pages in Chromium
         run: node scripts/verify-commerce.mjs
+
+      - name: Verify synced Customer and Admin bundles in Chromium
+        run: node apps/verify.mjs
 
       - name: Upload Playwright report on failure
         if: failure()

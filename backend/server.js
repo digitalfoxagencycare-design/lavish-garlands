@@ -49,7 +49,7 @@ export function appFor(
     helmet(),
     cors({
       origin: (value, cb) =>
-        !value || value === origin
+        !value || value === origin || value === 'https://localhost'
           ? cb(null, true)
           : cb(Object.assign(Error('Origin refused'), { status: 403 })),
       methods: ['GET', 'POST', 'PATCH', 'DELETE'],

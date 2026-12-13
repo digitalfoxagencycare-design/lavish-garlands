@@ -1,5 +1,7 @@
 import {
   api,
+  imageUrl,
+  mobile,
   el,
   esc,
   money,
@@ -253,8 +255,8 @@ async function view(p) {
         products
           .map(
             (v) =>
-              '<div class="lg-box"><img class="lg-thumb" alt="" src="' +
-              esc(v.images[0]) +
+              '<div class="lg-box"><img crossorigin="anonymous" class="lg-thumb" alt="" src="' +
+              esc(imageUrl(v.images[0])) +
               '"><h3>' +
               esc(v.name) +
               '</h3><p>' +
@@ -359,8 +361,12 @@ function edit(v = {}) {
       '<label><input type="checkbox" name="featured" ' +
       (v.isFeatured ? 'checked' : '') +
       '> Featured</label><label>Photo · JPEG, WebP or PNG<input type="file" accept="image/jpeg,image/webp,image/png" name="photo" ' +
-      (v._id ? '' : 'required') +
-      '></label><button class="lg-primary">Save product</button></form>'
+      (v._id || mobile ? '' : 'required') +
+      '></label>' +
+      (mobile
+        ? '<label>Take a photo<input type="file" name="camera" accept="image/*" capture="environment"></label>'
+        : '') +
+      '<button class="lg-primary">Save product</button></form>'
   );
 }
 async function compress(file) {
@@ -418,6 +424,9 @@ async function submit(f) {
   }
   if (f.id === 'product') {
     const id = f.dataset.id;
+    if (b.camera?.size) b.photo = b.camera;
+    delete b.camera;
+    if (!id && !b.photo.size) throw Error('Select a photo or use the camera');
     const images = b.photo.size
       ? [(await api('admin/photos', await compress(b.photo))).url]
       : products.find((v) => v._id === id).images;
@@ -548,3 +557,46 @@ setInterval(async () => {
     }
   }
 }, 15000);
+
+export function backFromAdmin() {
+  if (!sessionStorage.getItem(key)) return false;
+  if (busy) return true;
+  const target = el('#product')
+    ? 'Products'
+    : page === 'Customers' && root.querySelector('[data-do="Customers"]:not(.lg-selected)')
+      ? 'Customers'
+      : page !== 'Dashboard'
+        ? 'Dashboard'
+        : null;
+  if (!target) return false;
+  run(() => view(target));
+  return true;
+}
+if (mobile) {
+  root.addEventListener('change', (e) => {
+    if (e.target.files?.length && ['photo', 'camera'].includes(e.target.name)) {
+      const other = e.target.name === 'camera' ? 'photo' : 'camera';
+      e.target.form.elements[other].value = '';
+    }
+  });
+  setInterval(async () => {
+    if (document.hidden || busy || page !== 'Dashboard' || !sessionStorage.getItem(key)) return;
+    const panel = root.querySelector('.lg-kpi');
+    if (!panel) return;
+    try {
+      const d = await get('dashboard');
+      const values = [
+        d.todayOrders,
+        money(d.todayRevenue),
+        d.pendingCrafting,
+        d.outForDelivery,
+        d.delivered,
+      ];
+      panel.querySelectorAll('strong').forEach((n, i) => {
+        n.textContent = values[i];
+      });
+    } catch {
+      if (!sessionStorage.getItem(key)) login();
+    }
+  }, 30000);
+}
