@@ -3,3 +3,7 @@
 *.key
 node_modules/
 *.log
+test-results/
+playwright-report/
+blob-report/
+.lighthouseci/
