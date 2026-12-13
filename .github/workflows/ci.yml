@@ -1,0 +1,123 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality-and-tests:
+    name: Quality Gates & E2E Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Validate JavaScript syntax
+        run: npm run lint:syntax
+
+      - name: Run ESLint
+        run: npm run lint:js
+
+      - name: Check Prettier formatting
+        run: npm run format:check
+
+      - name: Validate HTML
+        run: npm run lint:html
+
+      - name: Validate CSS
+        run: npm run lint:css
+
+      - name: Verify links and assets
+        run: npm run lint:assets
+
+      - name: Scan for leaked secrets
+        run: npm run lint:secrets
+
+      - name: Audit npm dependencies
+        run: npm audit --audit-level=moderate
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Run Playwright responsive, functional & accessibility tests
+        run: npm run test:e2e
+
+      - name: Upload Playwright report on failure
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: playwright-report
+          path: playwright-report/
+          retention-days: 7
+
+  container-smoke-test:
+    name: Docker Build & Container Smoke Test
+    needs: quality-and-tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - name: Build production container image
+        run: docker build -t lavish-garlands-web:ci-${{ github.sha }} .
+
+      - name: Run container smoke tests
+        run: |
+          docker run -d --rm -p 127.0.0.1:8080:8080 --name lavish-ci lavish-garlands-web:ci-${{ github.sha }}
+          trap 'docker stop lavish-ci || true' EXIT
+
+          for i in $(seq 1 15); do
+            if curl -fsS http://127.0.0.1:8080/healthz >/dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+
+          curl -fsS -D /tmp/headers.txt http://127.0.0.1:8080/ -o /dev/null
+          grep -qi '^content-security-policy:' /tmp/headers.txt
+          grep -qi '^x-content-type-options: nosniff' /tmp/headers.txt
+          grep -qi '^x-frame-options: DENY' /tmp/headers.txt
+          grep -qi '^referrer-policy: strict-origin-when-cross-origin' /tmp/headers.txt
+
+          HEALTH=$(curl -fsS http://127.0.0.1:8080/healthz)
+          test "$HEALTH" = "ok"
+
+          CSS_TYPE=$(curl -fsS -o /dev/null -w '%{http_code} %{content_type}' http://127.0.0.1:8080/css/main.css)
+          echo "CSS: $CSS_TYPE"
+          echo "$CSS_TYPE" | grep -q '^200 text/css'
+
+          JS_TYPE=$(curl -fsS -o /dev/null -w '%{http_code} %{content_type}' http://127.0.0.1:8080/js/main.js)
+          echo "JS: $JS_TYPE"
+          echo "$JS_TYPE" | grep -Eq '^200 (application|text)/javascript'
+
+          LOGO_CODE=$(curl -fsS -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/images/lavish-logo.webp)
+          test "$LOGO_CODE" = "200"
+
+          QUOTE_RESP=$(curl -sS -w '\n%{http_code}' -X POST -H 'Content-Type: application/json' -d '{"pin":"501301","slot":"Instant delivery"}' http://127.0.0.1:8080/api/delivery/quote)
+          echo "Quote: $QUOTE_RESP"
+          echo "$QUOTE_RESP" | grep -q '"delivery_quotes_unavailable"'
+          echo "$QUOTE_RESP" | tail -n1 | grep -q '^503$'
+
+          MISSING_CODE=$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/nonexistent-smoke-check)
+          test "$MISSING_CODE" = "404"
