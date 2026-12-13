@@ -1,0 +1,30 @@
+{
+  "name": "lavish-garlands",
+  "version": "1.1.0",
+  "description": "Lavish Garlands — Floral Commerce Platform storefront and static delivery container.",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "lint:js": "eslint dist/js scripts tests playwright.config.mjs eslint.config.mjs",
+    "lint:css": "stylelint \"dist/css/**/*.css\"",
+    "lint:html": "html-validate dist/index.html",
+    "lint:syntax": "node scripts/check-syntax.mjs",
+    "lint:assets": "node scripts/verify-assets.mjs",
+    "lint:secrets": "node scripts/scan-secrets.mjs",
+    "format:check": "prettier --check .",
+    "format:write": "prettier --write .",
+    "test:e2e": "playwright test",
+    "check": "npm run lint:syntax && npm run lint:js && npm run lint:css && npm run lint:html && npm run format:check && npm run lint:assets && npm run lint:secrets"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.10.2",
+    "@eslint/js": "^9.24.0",
+    "@playwright/test": "^1.52.0",
+    "eslint": "^9.24.0",
+    "globals": "^16.0.0",
+    "html-validate": "^11.28.0",
+    "prettier": "^3.5.3",
+    "stylelint": "^16.18.0",
+    "stylelint-config-standard": "^38.0.0"
+  }
+}

@@ -1,0 +1,147 @@
+name: Deploy Production
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
+env:
+  GCP_REGION: asia-south1
+  AR_REPO: cloud-run-source-deploy
+  SERVICE_NAME: lavish-garlands-web
+  PRODUCTION_URL: https://lavishgarlands.com
+
+jobs:
+  deploy:
+    name: Build, Verify & Promote to Cloud Run
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: https://lavishgarlands.com
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Validate Workload Identity & Cloudflare configuration
+        run: |
+          missing=0
+          for name in GCP_WIF_PROVIDER GCP_DEPLOYER_SA GCP_PROJECT_ID GCP_RUNTIME_SA; do
+            val=$(printenv "$name" || true)
+            if [ -z "$val" ]; then
+              echo "::error::Missing required repository/environment variable: $name"
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            echo "Configure Workload Identity Federation variables before automated CD can run."
+            exit 1
+          fi
+        env:
+          GCP_WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER }}
+          GCP_DEPLOYER_SA: ${{ vars.GCP_DEPLOYER_SA }}
+          GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+          GCP_RUNTIME_SA: ${{ vars.GCP_RUNTIME_SA }}
+
+      - name: Authenticate to Google Cloud via Workload Identity Federation
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOYER_SA }}
+
+      - name: Set up Google Cloud SDK
+        uses: google-github-actions/setup-gcloud@e427ad8a34f8676edf47cf7d7925499adf3eb74f # v2
+
+      - name: Build and push immutable container image via Cloud Build
+        id: build
+        run: |
+          IMAGE_TAG="${GCP_REGION}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/${AR_REPO}/${SERVICE_NAME}:${GITHUB_SHA}"
+          gcloud builds submit . \
+            --project="${{ vars.GCP_PROJECT_ID }}" \
+            --region="${GCP_REGION}" \
+            --tag="${IMAGE_TAG}" \
+            --quiet
+
+          DIGEST=$(gcloud artifacts docker images describe "${IMAGE_TAG}" \
+            --project="${{ vars.GCP_PROJECT_ID }}" \
+            --format="value(image_summary.digest)")
+          IMAGE_REF="${GCP_REGION}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/${AR_REPO}/${SERVICE_NAME}@${DIGEST}"
+          echo "image_ref=${IMAGE_REF}" >> "$GITHUB_OUTPUT"
+
+      - name: Record current production revision
+        id: current
+        run: |
+          PREV_REV=$(gcloud run services describe "${SERVICE_NAME}" \
+            --project="${{ vars.GCP_PROJECT_ID }}" \
+            --region="${GCP_REGION}" \
+            --format="value(status.latestReadyRevisionName)")
+          echo "prev_revision=${PREV_REV}" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy tagged no-traffic staging revision
+        id: stage
+        run: |
+          SHORT_SHA="${GITHUB_SHA:0:7}"
+          REL_TAG="rel-${SHORT_SHA}"
+          gcloud run deploy "${SERVICE_NAME}" \
+            --project="${{ vars.GCP_PROJECT_ID }}" \
+            --region="${GCP_REGION}" \
+            --image="${{ steps.build.outputs.image_ref }}" \
+            --service-account="${{ vars.GCP_RUNTIME_SA }}" \
+            --port=8080 \
+            --allow-unauthenticated \
+            --min-instances=0 \
+            --max-instances=3 \
+            --no-traffic \
+            --tag="${REL_TAG}" \
+            --quiet
+
+          STAGED_URL=$(gcloud run services describe "${SERVICE_NAME}" \
+            --project="${{ vars.GCP_PROJECT_ID }}" \
+            --region="${GCP_REGION}" \
+            --format="value(status.traffic[?tag=='${REL_TAG}'].url)")
+          STAGED_REV=$(gcloud run services describe "${SERVICE_NAME}" \
+            --project="${{ vars.GCP_PROJECT_ID }}" \
+            --region="${GCP_REGION}" \
+            --format="value(status.latestCreatedRevisionName)")
+          echo "staged_url=${STAGED_URL}" >> "$GITHUB_OUTPUT"
+          echo "staged_revision=${STAGED_REV}" >> "$GITHUB_OUTPUT"
+
+      - name: Smoke-test staged Cloud Run revision
+        run: |
+          URL="${{ steps.stage.outputs.staged_url }}"
+          curl -fsS "${URL}/" | grep -q 'Lavish Garlands'
+          curl -fsS "${URL}/css/main.css" >/dev/null
+          curl -fsS "${URL}/js/main.js" >/dev/null
+          curl -fsS "${URL}/images/lavish-logo.webp" >/dev/null
+          CODE=$(curl -sS -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{"pin":"501301","slot":"Instant delivery"}' "${URL}/api/delivery/quote")
+          test "$CODE" = "503"
+
+      - name: Promote staged revision to 100% production traffic
+        run: |
+          gcloud run services update-traffic "${SERVICE_NAME}" \
+            --project="${{ vars.GCP_PROJECT_ID }}" \
+            --region="${GCP_REGION}" \
+            --to-revisions="${{ steps.stage.outputs.staged_revision }}=100" \
+            --quiet
+
+      - name: Purge targeted Cloudflare cache URLs
+        if: ${{ vars.CLOUDFLARE_ZONE_ID != '' && secrets.CLOUDFLARE_API_TOKEN != '' }}
+        run: |
+          curl -fsS -X POST "https://api.cloudflare.com/client/v4/zones/${{ vars.CLOUDFLARE_ZONE_ID }}/purge_cache" \
+            -H "Authorization: Bearer ${{ secrets.CLOUDFLARE_API_TOKEN }}" \
+            -H "Content-Type: application/json" \
+            --data '{"files":["https://lavishgarlands.com/","https://lavishgarlands.com/index.html","https://lavishgarlands.com/css/main.css","https://lavishgarlands.com/css/booking.css","https://lavishgarlands.com/js/catalog.js","https://lavishgarlands.com/js/canvas3d.js","https://lavishgarlands.com/js/delivery.js","https://lavishgarlands.com/js/storefront.js","https://lavishgarlands.com/js/booking.js","https://lavishgarlands.com/js/main.js","https://lavishgarlands.com/images/lavish-logo.webp"]}'
+
+      - name: Verify public domain release
+        run: |
+          curl -fsS -A "LavishReleaseCheck/1.0" "${PRODUCTION_URL}/" | grep -q 'Lavish Garlands'
+          curl -fsS -A "LavishReleaseCheck/1.0" "${PRODUCTION_URL}/js/main.js" >/dev/null
+          CODE=$(curl -sS -A "LavishReleaseCheck/1.0" -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{"pin":"501301","slot":"Instant delivery"}' "${PRODUCTION_URL}/api/delivery/quote")
+          test "$CODE" = "503"
