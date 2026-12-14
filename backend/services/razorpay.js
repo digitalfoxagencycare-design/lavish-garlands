@@ -1,6 +1,6 @@
 import { createHmac, timingSafeEqual, randomBytes } from 'node:crypto';
 import { check } from '../security.js';
-import { audit } from '../commerce.js';
+import { audit, restoreStock } from '../commerce.js';
 
 const mac = (key, data) => createHmac('sha256', key).update(data).digest();
 function verify(key, data, sig) {
@@ -66,6 +66,7 @@ async function refunded(r, o, p, u) {
   o.refundState = 'processed';
   o.refundId = p.id;
   if (['placed', 'confirmed', 'crafting'].includes(o.orderStatus) && !o.dispatchPending) {
+    await restoreStock(r, o);
     o.orderStatus = 'cancelled';
     o.statusHistory.push({ status: 'cancelled', actor: u?._id || o.customerId, at: new Date() });
   }
@@ -197,8 +198,8 @@ export function payments(api, { db, order, env, sandbox, post }) {
           return capture(r, o, p);
         }
         check(p.status === 'failed');
-        if (o.paymentStatus === 'pending') {
-          await r.save('Order', { ...o, paymentStatus: 'failed' });
+        if (o.paymentStatus === 'pending' && o.failedPaymentId !== p.id) {
+          await r.save('Order', { ...o, failedPaymentId: p.id });
           await audit(r, null, event, o.orderNumber, { id: p.id });
         }
       });

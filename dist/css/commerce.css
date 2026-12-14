@@ -1356,3 +1356,189 @@ body:not(.lg-authed) .lg-app {
     display: none;
   }
 }
+
+.lg-admin .ops-gold {
+  background: linear-gradient(135deg, var(--gold-l), var(--gold));
+  border-color: var(--gold);
+  color: #3a0819;
+  font-weight: 700;
+}
+
+.ops-actions {
+  margin-bottom: 16px;
+}
+
+.ops-insights {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 282px), 1fr));
+  gap: 16px;
+  margin-top: 16px;
+}
+
+.ops-section {
+  margin-top: 32px;
+}
+
+.ops-pair {
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+  padding: 10px 0;
+  align-items: baseline;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+
+.ops-pair b {
+  color: var(--bur);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.ops-pair:last-child {
+  border: 0;
+}
+
+.ops-low {
+  max-height: 190px;
+  overflow: auto;
+  margin-bottom: 10px;
+}
+
+.lg-admin .ops-insights .lg-actions {
+  margin-block: 12px;
+}
+
+.lg-admin .ops-subnav {
+  display: none;
+}
+
+#ops-dialog {
+  color: var(--ink);
+  padding: 22px;
+  width: min(94vw, 690px);
+  max-width: 94vw;
+  max-height: 88dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--ivory);
+  border: 1px solid var(--line);
+  border-top: 4px solid var(--gold);
+  border-radius: 20px;
+  box-shadow: 0 22px 80px #32051738;
+}
+
+#ops-dialog::backdrop {
+  background: #28031288;
+}
+
+#ops-dialog :is(.lg-row, fieldset) {
+  margin-bottom: 12px;
+}
+
+#ops-dialog fieldset {
+  display: block;
+  min-width: 0;
+}
+
+#ops-dialog label {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+
+#ops-dialog :is(input:not([type='checkbox']), select) {
+  width: 100%;
+  min-width: 0;
+  min-height: 46px;
+}
+
+.ops-line {
+  display: grid;
+  gap: 10px;
+  align-items: end;
+  grid-template-columns: minmax(0, 1fr) 76px auto;
+  margin-bottom: 14px;
+}
+
+#ops-dialog output {
+  color: #971834;
+  overflow-wrap: anywhere;
+}
+
+#ops-dialog button:disabled {
+  opacity: 0.55;
+}
+
+#order-slip {
+  display: none;
+}
+
+@media (min-width: 900px) {
+  .lg-side {
+    overflow-y: auto;
+  }
+}
+
+@media (max-width: 899px) {
+  #nav button:is([data-do='Inventory'], [data-do='Vendors']) {
+    display: none;
+  }
+
+  .lg-admin .ops-subnav {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 4px;
+    padding: 6px;
+  }
+
+  .lg-admin .ops-subnav button {
+    padding-inline: 4px;
+    font-size: 13px;
+  }
+}
+
+@media (max-width: 520px) {
+  .ops-line {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .ops-line label:first-child {
+    grid-column: 1/-1;
+  }
+
+  #ops-dialog {
+    padding: 15px;
+  }
+
+  .lg-admin .lg-filter label {
+    min-width: 0;
+  }
+
+  .lg-admin .lg-order {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .lg-admin .lg-order-head {
+    flex-wrap: wrap;
+  }
+}
+
+@media print {
+  body:has(#order-slip) .lg-app {
+    display: none;
+  }
+
+  #order-slip {
+    display: block;
+    width: min(100%, 76mm);
+    margin: auto;
+    color: #111;
+    overflow-wrap: anywhere;
+    font-size: 12px;
+  }
+
+  #order-slip h2 {
+    text-align: center;
+  }
+}

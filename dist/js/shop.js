@@ -90,7 +90,9 @@ function render() {
           ' hrs</small><div class="lg-row"><b>' +
           money(p.price) +
           '</b>' +
-          button('+ Quick add', 'add:' + p.slug) +
+          (p.trackStock && p.stockQty === 0
+            ? '<button disabled>Out of stock</button>'
+            : button('+ Quick add', 'add:' + p.slug)) +
           '</div></div>'
       )
       .join('') || '<p>No matching flowers. Try another name.</p>';
@@ -146,7 +148,15 @@ function detail(p) {
       '<button class="lg-primary">Add to bag</button></form>'
   );
 }
+function ensureAvailable(p) {
+  if (
+    p?.trackStock &&
+    bag.filter((i) => i.slug === p.slug).reduce((n, i) => n + i.qty, 0) >= p.stockQty
+  )
+    throw Error('Only ' + p.stockQty + ' available for ' + p.name);
+}
 function add(p, note = '') {
+  ensureAvailable(p);
   const row = bag.find((l) => l.slug === p.slug && l.customNote === note);
   if (row) row.qty = Math.min(99, row.qty + 1);
   else bag.push({ slug: p.slug, qty: 1, customNote: note });
@@ -523,6 +533,7 @@ document.addEventListener('click', (e) => {
     if (op === 'track') track(await api('orders/' + id + '/track'));
     if (op === 'pay') await pay(id);
     if (['less', 'more'].includes(op)) {
+      if (op === 'more') ensureAvailable(itemOf(bag[id]));
       bag[id].qty = Math.min(99, bag[id].qty + (op === 'more' ? 1 : -1));
       bag = bag.filter((l) => l.qty);
       count();

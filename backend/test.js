@@ -410,6 +410,100 @@ test('Lavish D2C API lifecycle', async (t) => {
   await race('admin/orders/' + id + '/refund', {});
   assert.equal(refunds, 1);
   t.diagnostic('REST test transport, capture gating and single outbound refund verified');
+  await t.test('WhatsApp checkout, stock, customer history and paid revenue', async () => {
+    const phone = '9000000047';
+    const directory = () => req('admin/customers?phone=' + phone, a);
+    const stock = async () => (await req('products/' + p._id, null)).stockQty;
+    const before = await stock();
+    assert.deepEqual(await directory(), []);
+    const payload = {
+      ...order,
+      source: 'whatsapp',
+      customerName: 'Anu',
+      customerPhone: '+91' + phone,
+      customNotes: 'Gold ribbon',
+      paymentMethod: 'upi',
+      requestKey: randomUUID(),
+    };
+    await req('admin/orders', c, payload, 403);
+    const row = await req('admin/orders', a, payload);
+    assert.equal(row.paymentStatus, 'pending');
+    assert.equal(row.customNotes, payload.customNotes);
+    assert.equal((await req('admin/orders', a, payload))._id, row._id);
+    assert.equal(await stock(), before - 2);
+    const [customer] = await directory();
+    assert.equal(customer._id, row.customerId);
+    assert.equal(customer.totalOrders, 1);
+    assert.equal(customer.totalSpent, 0);
+    const history = await req('admin/orders?source=whatsapp&customerId=' + customer._id, a);
+    assert.deepEqual(
+      history.map((x) => x._id),
+      [row._id]
+    );
+    const payPath = 'admin/orders/' + row._id + '/payment';
+    const paid = await req(payPath, a, { paymentStatus: 'paid' }, 200, 'PATCH');
+    assert.equal(paid.paymentStatus, 'paid');
+    await req(payPath, a, { paymentStatus: 'pending' }, 409, 'PATCH');
+    assert.equal((await directory())[0].totalSpent, row.total);
+    const report = await req('admin/analytics', a);
+    assert.equal(report.sources.find((x) => x.name === 'whatsapp').revenue, row.total);
+    const walk = await req('admin/orders', a, {
+      ...payload,
+      source: 'walkin',
+      requestKey: randomUUID(),
+    });
+    assert.equal(walk.customerId, customer._id);
+    assert.equal((await directory())[0].totalOrders, 2);
+    assert.equal(await stock(), before - 4);
+    const signup = await req('auth/signup', null, { ...account, phone });
+    assert.deepEqual(await req('orders', signup.token), []);
+    const customers = await directory();
+    assert.equal(customers.length, 1);
+    assert.equal(customers[0].totalOrders, 2);
+    assert.equal((await req('admin/orders?customerId=' + signup.user._id, a)).length, 2);
+  });
+
+  await t.test('Flower quantities, usage, wastage and low stock', async () => {
+    const path = 'admin/inventory';
+    const item = await req(path, a, { name: 'Jasmine', unit: 'kg', qty: 1, minQty: 0.5 });
+    const move = (type, qty, code = 200) =>
+      req(path, a, { itemId: item._id, type, qty }, code, 'PATCH');
+    assert.equal((await move('in', 0.25)).currentQty, 1.25);
+    await move('wastage', -1, 400);
+    await move('wastage', 1.26, 409);
+    await move('used', 0.5);
+    assert.equal((await move('wastage', 0.25)).currentQty, 0.5);
+    const low = (await req(path + '?low=true', a)).find((x) => x._id === item._id);
+    assert.equal(low.movements.length, 4);
+    assert.equal(low.currentQty, 0.5);
+  });
+
+  await t.test('Vendor balances, payment retries and overpayment protection', async () => {
+    const path = 'admin/vendors';
+    const vendor = await req(path, a, {
+      name: 'Rose Farm',
+      category: 'Roses',
+      phone: '9000000048',
+    });
+    const purchases = path + '/' + vendor._id + '/purchases';
+    const bill = await req(purchases, a, {
+      date: '2025-01-01',
+      itemsSummary: 'Pink roses',
+      totalAmount: 900.55,
+      paidAmount: 100.25,
+      paymentMode: 'cash',
+    });
+    assert.equal(bill.balanceDue, 800.3);
+    const payment = 'admin/vendor-purchases/' + bill._id + '/pay';
+    const body = { requestKey: randomUUID(), amount: 300.1, paymentMode: 'upi' };
+    for (let i = 0; i < 2; i++)
+      assert.equal((await req(payment, a, body, 200, 'PATCH')).balanceDue, 500.2);
+    await req(payment, a, { amount: 500.21 }, 409, 'PATCH');
+    assert.equal((await req(purchases, a))[0].paidAmount, 400.35);
+    assert.equal((await req(path, a)).find((v) => v._id === vendor._id).balanceDue, 500.2);
+    assert.equal((await req('admin/analytics', a)).due, 500.2);
+  });
+
   passed = true;
 });
 

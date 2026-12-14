@@ -34,6 +34,9 @@ export function configure(old, b) {
 }
 export async function product(r, b, old = {}) {
   const v = { isFeatured: false, isActive: true, tags: [], leadTimeHours: 12, ...old, ...b };
+  check(typeof (v.trackStock ?? true) === 'boolean');
+  if (old._id && b.expectedStock !== undefined)
+    check(old.stockQty === b.expectedStock, 'Stock changed. Refresh products.', 409);
   const name = text(v.name),
     category = text(v.category),
     slug = text(v.slug || name.toLowerCase().replace(/[^a-z0-9]+/g, '-'));
@@ -57,6 +60,9 @@ export async function product(r, b, old = {}) {
   }
   return {
     ...old,
+    stockQty: num(v.stockQty ?? 50),
+    lowStockThreshold: num(v.lowStockThreshold ?? 5),
+    trackStock: v.trackStock ?? true,
     name,
     category,
     slug,
@@ -93,7 +99,16 @@ export function address(v) {
   }
   return a;
 }
-export async function place(r, user, b, now, mode = 'disabled') {
+export async function restoreStock(r, o) {
+  if (o.stockRestored) return;
+  for (const item of o.items.filter((i) => i.stockDeducted)) {
+    const p = await r.one('Product', { _id: item.productId });
+    check(p, 'Missing product', 409);
+    await r.save('Product', { ...p, stockQty: p.stockQty + item.qty });
+  }
+  o.stockRestored = true;
+}
+export async function place(r, user, b, now, mode = 'disabled', admin = null) {
   const requestKey = text(b.requestKey, 80);
   check(/^[a-f0-9-]{36}$/i.test(requestKey), 'Missing checkout key');
   const fingerprint = createHash('sha256').update(JSON.stringify(b)).digest('hex');
@@ -117,39 +132,59 @@ export async function place(r, user, b, now, mode = 'disabled') {
     deliveryDate = text(b.deliveryDate, 10),
     deliverySlot = text(b.deliverySlot);
   const store = await settings(r);
-  check(store.pincodes.includes(deliveryAddress.pincode), 'Delivery is unavailable at this PIN');
+  check(
+    admin || store.pincodes.includes(deliveryAddress.pincode),
+    'Delivery is unavailable at this PIN'
+  );
   check(store.deliverySlots.includes(deliverySlot), 'Select an available slot');
   const start = Date.parse(
     deliveryDate + 'T' + ['06', '09', '13', '17'][slots.indexOf(deliverySlot)] + ':00:00+05:30'
   );
   check(
-    Number.isFinite(start) && today(new Date(start)) === deliveryDate && start > +now,
-    'Choose a future delivery slot'
+    Number.isFinite(start) &&
+      today(new Date(start)) === deliveryDate &&
+      (admin ? deliveryDate >= today(now) : start > +now),
+    'Check delivery date and slot'
   );
   let subtotal = 0;
   const items = [];
   for (const item of b.items) {
     check(typeof item?.productId === 'string' && /^[a-f0-9]{24}$/.test(item.productId));
     const p = await r.one('Product', { _id: item.productId, isActive: true });
-    check(p && p.price === item.price, 'Catalog changed. Review your bag.', 409);
     check(
-      start >= +now + p.leadTimeHours * 3600000,
+      p && ((admin && item.price == null) || p.price === item.price),
+      'Catalog changed. Review your bag.',
+      409
+    );
+    check(
+      admin || start >= +now + p.leadTimeHours * 3600000,
       p.name + ' needs ' + p.leadTimeHours + ' hours of notice'
     );
     const qty = num(item.qty, 99, 1);
+    if (p.trackStock) {
+      check(p.stockQty >= qty, p.name + ' · only ' + p.stockQty + ' available', 409);
+      await r.save('Product', { ...p, stockQty: p.stockQty - qty });
+    }
     subtotal += p.price * qty;
     items.push({
       productId: p._id,
+      stockDeducted: p.trackStock,
       price: p.price,
       name: p.name,
       qty,
       customNote: text(item.customNote ?? '', 300, false),
     });
   }
-  const deliveryFee = subtotal >= store.freeDeliveryThreshold ? 0 : store.deliveryFee;
+  const deliveryFee =
+    admin && b.source === 'walkin'
+      ? 0
+      : subtotal >= store.freeDeliveryThreshold
+        ? 0
+        : store.deliveryFee;
   const order = await r.save('Order', {
     requestKey,
     fingerprint,
+    customerModel: admin && !user.role ? 'Customer' : 'User',
     customerId: user._id,
     customerName: user.name,
     customerPhone: user.phone,
@@ -163,10 +198,13 @@ export async function place(r, user, b, now, mode = 'disabled') {
     total: subtotal + deliveryFee,
     paymentMode: b.paymentMode,
     gatewayMode: b.paymentMode === 'RAZORPAY' ? mode : undefined,
-    paymentStatus: 'pending',
+    source: admin ? b.source : 'online',
+    paymentMethod: admin ? b.paymentMethod : b.paymentMode === 'COD' ? 'cash' : 'razorpay',
+    customNotes: text(b.customNotes ?? '', 800, false),
+    paymentStatus: admin ? b.paymentStatus : 'pending',
     orderNumber: 'LG-' + randomUUID().replaceAll('-', '').slice(0, 14).toUpperCase(),
     orderStatus: 'placed',
-    statusHistory: [{ status: 'placed', actor: user._id, at: now }],
+    statusHistory: [{ status: 'placed', actor: admin?._id ?? user._id, at: now }],
   });
   if (
     b.saveAddress === true &&
@@ -174,8 +212,11 @@ export async function place(r, user, b, now, mode = 'disabled') {
       (a) => a.line1 === deliveryAddress.line1 && a.pincode === deliveryAddress.pincode
     )
   )
-    await r.save('User', { ...user, addresses: [deliveryAddress, ...user.addresses].slice(0, 10) });
-  await audit(r, user, 'order.placed', order.orderNumber, { total: order.total });
+    await r.save(order.customerModel, {
+      ...user,
+      addresses: [deliveryAddress, ...user.addresses].slice(0, 10),
+    });
+  await audit(r, admin || user, 'order.placed', order.orderNumber, { total: order.total });
   return order;
 }
 export const audit = (r, u, action, subject, detail) =>
@@ -208,7 +249,11 @@ export async function advance(r, u, order, b) {
     'Invalid order transition',
     409
   );
-  if (status === 'delivered' && order.paymentMode === 'COD') {
+  if (status === 'cancelled') {
+    check(order.paymentStatus !== 'paid', 'Refund the order first', 409);
+    await restoreStock(r, order);
+  }
+  if (status === 'delivered' && order.paymentMode === 'COD' && order.paymentStatus !== 'paid') {
     check(b.cashCollected === true, 'Confirm cash collection');
     order.paymentStatus = 'paid';
   }

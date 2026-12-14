@@ -1,6 +1,6 @@
 import { randomUUID, timingSafeEqual, createHash } from 'node:crypto';
 import { check, text } from '../../security.js';
-import { audit, settings } from '../../commerce.js';
+import { audit, settings, restoreStock } from '../../commerce.js';
 import { shiprocketQuick } from './shiprocketQuick.js';
 import { shadowfax } from './shadowfax.js';
 import { borzo } from './borzo.js';
@@ -67,7 +67,7 @@ function context(o, store, e) {
   const a = o.deliveryAddress;
   return {
     o,
-    cod: o.paymentMode === 'COD',
+    cod: o.paymentMode === 'COD' && o.paymentStatus === 'pending',
     pickup: {
       name: 'Lavish Garlands',
       phone: store.whatsapp.slice(-10),
@@ -99,6 +99,7 @@ async function update(r, o, status, b, u) {
   if (b.riderPhone) o.riderPhone = text(b.riderPhone, 20);
   if (link(b.trackingUrl)) o.courierTrackingUrl = b.trackingUrl;
   if (status === 'delivered' || status === 'cancelled') {
+    if (status === 'cancelled') await restoreStock(r, o);
     o.orderStatus = status;
     o.statusHistory.push({ status, at: new Date(), actor: u?._id || o.dispatchActor });
     if (status === 'delivered' && o.paymentMode === 'COD' && b.cashCollected === true)
@@ -170,6 +171,7 @@ export function delivery(api, { db, env: e, sandbox, order, post, guard }, mode)
     await db.run(async (r) => {
       const o = await order(r, user, params.id);
       validate(o);
+      check(o.paymentStatus === ctx.o.paymentStatus, 'Payment changed. Refresh quotes.', 409);
       await r.save('Order', {
         ...o,
         dispatchPending: true,

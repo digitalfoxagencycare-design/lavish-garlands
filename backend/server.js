@@ -1,3 +1,4 @@
+import { operations } from './operations.js';
 import { payments } from './services/razorpay.js';
 import { delivery } from './services/delivery/index.js';
 import express from 'express';
@@ -179,6 +180,7 @@ export function appFor(
   };
   const paymentMode = payments(api, services);
   delivery(api, services, paymentMode);
+  operations(route, clock, paymentMode);
   route('get', '/me', 'both', (r, u) => safe(u));
   route('get', '/catalog.json', null, async (r) => ({
     online: true,
@@ -214,18 +216,41 @@ export function appFor(
     if (q.date) filter.deliveryDate = text(q.date, 10);
     if (q.customerId) {
       validId(q.customerId);
-      filter.customerId = q.customerId;
+      const contact =
+        (await r.one('Customer', { _id: q.customerId })) ??
+        (await r.one('User', { _id: q.customerId, role: 'customer' }));
+      if (!contact) return [];
+      filter.customerPhone = contact.phone;
     }
-    return r.find('Order', filter);
+    const rows = await r.find('Order', filter);
+    return q.source ? rows.filter((o) => o.source === q.source) : rows;
   });
   route('patch', '/admin/orders/:id', 'admin', async (r, u, b, id) => {
     const row = await r.one('Order', { _id: id });
     check(row, 'Order not found', 404);
     return advance(r, u, row, b);
   });
-  route('get', '/admin/customers', 'admin', async (r) =>
-    (await r.find('User', { role: 'customer' })).map(safe)
-  );
+  route('get', '/admin/customers', 'admin', async (r, u, b, id, q) => {
+    // Only admin views consolidate by phone. Customer routes always require the signed-in ID.
+    const filter = q.phone ? { phone: text(q.phone, 10) } : {};
+    const contacts = await r.find('Customer', filter);
+    const users = await r.find('User', { role: 'customer', ...filter });
+    const customers = [...new Map([...contacts, ...users].map((v) => [v.phone, v])).values()];
+    const sums = new Map();
+    for (const o of await r.find('Order', filter.phone ? { customerPhone: filter.phone } : {})) {
+      const stats = sums.get(o.customerPhone) ?? { totalOrders: 0, totalSpent: 0 };
+      stats.totalOrders++;
+      if (o.paymentStatus === 'paid' && o.orderStatus !== 'cancelled') stats.totalSpent += o.total;
+      sums.set(o.customerPhone, stats);
+    }
+    return customers.map((v) => ({
+      ...safe(v),
+      canPayOnline: !!(v.isActive && paymentMode !== 'disabled'),
+      totalOrders: 0,
+      totalSpent: 0,
+      ...sums.get(v.phone),
+    }));
+  });
   route('get', '/admin/products', 'admin', (r) => r.find('Product'));
   for (const method of ['post', 'patch', 'delete']) {
     route(

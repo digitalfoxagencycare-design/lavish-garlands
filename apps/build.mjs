@@ -20,7 +20,7 @@ if (!/^https:\/\/(?:lavishgarlands\.com|[a-z0-9-]+(?:\.[a-z0-9-]+)*\.run\.app)\/
 if (existsSync(output)) rmSync(output, { recursive: true });
 mkdirSync(output, { recursive: true });
 for (const path of admin
-  ? ['css/commerce.css', 'js/admin.js', 'js/client.js', 'images', 'favicon.png']
+  ? ['css/commerce.css', 'js/admin.js', 'js/operations.js', 'js/client.js', 'images', 'favicon.png']
   : [
       'css',
       'images',
@@ -34,7 +34,7 @@ for (const path of admin
 if (!admin) {
   cpSync(join(source, 'js'), join(output, 'js'), {
     recursive: true,
-    filter: (p) => !p.endsWith('admin.js'),
+    filter: (p) => !p.endsWith('admin.js') && !p.endsWith('operations.js'),
   });
 }
 const tabs = [
@@ -56,6 +56,8 @@ const tabs = [
   )
   .join('');
 let html = read(join(source, admin ? 'admin.html' : 'index.html'))
+  // mobile.js imports the controller. Avoid duplicate listeners when the web URL is versioned.
+  .replace(/<script type="module" src="\/js\/(?:admin|shop)\.js(?:\?[^"]*)?"><\/script>/g, '')
   .replace('<html lang="en">', '<html lang="en" data-app="' + role + '">')
   .replace('initial-scale=1', 'initial-scale=1,viewport-fit=cover')
   .replace(

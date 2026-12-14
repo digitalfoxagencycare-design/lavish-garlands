@@ -51,17 +51,36 @@ export async function database(mode) {
   let tables = Object.fromEntries(Object.keys(models).map((k) => [k, []])),
     queue = Promise.resolve();
   const matches = (x, q) => Object.entries(q).every(([k, v]) => x[k] === v);
+  // Read existing documents without a destructive migration.
+  function defaults(k, row) {
+    if (!row) return row;
+    if (k === 'Order') {
+      row.source ??= 'online';
+      row.paymentMethod ??= row.paymentMode === 'COD' ? 'cash' : 'razorpay';
+      if (row.paymentStatus === 'failed') row.paymentStatus = 'pending';
+    }
+    if (k === 'Product') {
+      row.stockQty ??= 50;
+      row.lowStockThreshold ??= 5;
+      row.trackStock ??= true;
+    }
+    return row;
+  }
   function repo(session) {
     return {
       async find(k, q = {}) {
-        return memory
+        const rows = memory
           ? copy(tables[k].filter((x) => matches(x, q)))
           : copy(await models[k].find(q).session(session).lean());
+        return rows.map((x) => defaults(k, x));
       },
       async one(k, q) {
-        return memory
-          ? copy(tables[k].find((x) => matches(x, q)) ?? null)
-          : copy(await models[k].findOne(q).session(session).lean());
+        return defaults(
+          k,
+          memory
+            ? copy(tables[k].find((x) => matches(x, q)) ?? null)
+            : copy(await models[k].findOne(q).session(session).lean())
+        );
       },
       async save(k, v, guard = {}) {
         const M = models[k];

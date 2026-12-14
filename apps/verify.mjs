@@ -24,6 +24,14 @@ try {
   for (const role of ['customer', 'admin']) {
     const src = 'apps/' + role + '-android/android/app/src/main/assets';
     const root = join(src, 'public');
+    // A previous Capacitor copy can pass navigation tests with stale order logic.
+    const controllers = role === 'admin' ? ['js/admin.js', 'js/operations.js'] : ['js/shop.js'];
+    for (const file of [...controllers, 'js/client.js', 'css/commerce.css']) {
+      assert.ok(
+        readFileSync(join(root, file)).equals(readFileSync(join('dist', file))),
+        role + ' has stale ' + file + '. Run npm run sync in apps/' + role + '-android.'
+      );
+    }
     assert.ok(
       JSON.parse(readFileSync(join(src, 'capacitor.plugins.json'))).some(
         (p) => p.pkg === '@capacitor/app'
@@ -103,7 +111,19 @@ try {
       await fill('password', admin.password);
       await press('Sign in');
       await page.locator('.lg-kpi').waitFor();
+      await press('+ New WhatsApp Order');
+      await page.locator('#ops-dialog[open]').waitFor();
+      await back();
+      await page.locator('#ops-dialog').waitFor({ state: 'hidden' });
       await press('Products');
+      await press('Inventory');
+      await press('+ Add Stock');
+      await page.locator('#ops-dialog input[name=qty]').fill('6');
+      await press('Save movement');
+      await page.getByText('6 bunches', { exact: true }).first().waitFor();
+      await press('Vendors');
+      await page.getByText('Total payable', { exact: false }).waitFor();
+      await page.locator('#nav [data-do=Products]').click();
       await press('Add product');
       await page.locator('input[name=camera][capture=environment]').waitFor();
       await fill('name', 'Mobile test');
@@ -118,6 +138,7 @@ try {
     }
     for (const [width, height] of [
       [360, 800],
+      [768, 1024],
       [800, 360],
       [800, 1280],
       [1280, 800],

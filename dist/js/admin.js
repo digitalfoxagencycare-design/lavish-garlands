@@ -1,4 +1,14 @@
 import {
+  operations,
+  stockFields,
+  stockBadge,
+  stockNav,
+  newOrder,
+  analytics,
+  label,
+  updateMessage,
+} from './operations.js';
+import {
   api,
   imageUrl,
   mobile,
@@ -20,8 +30,10 @@ import {
 } from './client.js?v=20261213b';
 const root = el('#workspace'),
   msg = el('#feedback-admin');
-const pages = ['Dashboard', 'Orders', 'Products', 'Customers', 'Settings'];
+const pages = ['Dashboard', 'Orders', 'Products', 'Inventory', 'Vendors', 'Customers', 'Settings'];
 const icons = {
+  Inventory: 'M3 7l9-4 9 4-9 4-9-4Zm0 0v10l9 4 9-4V7M12 11v10',
+  Vendors: 'M3 10h18L19 4H5L3 10Zm2 0v10h14V10M9 20v-6h6v6',
   Dashboard: 'M4 4h7v7H4zM13 4h7v5h-7zM13 11h7v9h-7zM4 13h7v7H4z',
   Orders: 'M5 7h14l-1 13H6L5 7Zm4 0V6a3 3 0 0 1 6 0v1',
   Products: 'M12 3c2 3 5 4 5 8a5 5 0 0 1-10 0c0-4 3-5 5-8ZM12 16v5M8 21h8',
@@ -80,7 +92,7 @@ const payPill = (o) =>
       : o.paymentStatus === 'failed'
         ? pill('Failed', 'bad')
         : o.paymentMode === 'COD'
-          ? pill('COD', 'gold')
+          ? pill('Pending', 'gold')
           : pill('Pending', 'warn');
 const slots = ['Morning 6-9 AM', 'Midday 9 AM-1 PM', 'Afternoon 1-5 PM', 'Evening 5-9 PM'];
 const csv = (v) =>
@@ -191,7 +203,7 @@ function ridePanel(o) {
     !o.dispatchPending &&
     o.orderStatus !== 'out_for_delivery'
       ? button(
-          o.paymentMode === 'COD' ? 'Record cash refund' : 'Refund payment',
+          o.paymentMode === 'COD' ? 'Record refund' : 'Refund payment',
           'refund:' + id + ':' + o.paymentMode
         )
       : '') +
@@ -273,7 +285,9 @@ function orderCard(o) {
     ' · ' +
     esc(o.deliverySlot) +
     '</span>' +
+    pill(label(o.source || 'online'), 'info') +
     payPill(o) +
+    pill(label(o.paymentMethod || 'cash'), 'gold') +
     (o.paymentMode === 'COD' ? '' : '<span class="lg-mode">' + esc(o.paymentMode) + '</span>') +
     '<strong class="lg-amount">' +
     money(o.total) +
@@ -281,6 +295,7 @@ function orderCard(o) {
     formatAddress(o.deliveryAddress) +
     '</p>' +
     lines(o) +
+    (o.customNotes ? '<p>' + esc(o.customNotes) + '</p>' : '') +
     '<details><summary>Status history</summary>' +
     o.statusHistory
       .map(
@@ -298,20 +313,33 @@ function orderCard(o) {
     (!o.courierMode || o.courierMode === 'self') &&
     (o.paymentMode === 'COD' || o.paymentStatus === 'paid')
       ? button(
-          next === 'delivered' && o.paymentMode === 'COD'
+          next === 'delivered' && o.paymentMode === 'COD' && o.paymentStatus !== 'paid'
             ? 'Confirm COD & deliver'
             : 'Mark ' + title(next),
-          'advance:' + o._id + ':' + next + ':' + o.paymentMode,
+          'advance:' +
+            o._id +
+            ':' +
+            next +
+            ':' +
+            (o.paymentStatus === 'paid' ? 'paid' : o.paymentMode),
           'lg-primary'
         )
       : '') +
-    (i >= 0 && i < 3 && !o.razorpayOrderId && !o.dispatchPending
+    (i >= 0 && i < 3 && o.paymentStatus !== 'paid' && !o.razorpayOrderId && !o.dispatchPending
       ? button('Cancel', 'advance:' + o._id + ':cancelled', 'lg-quiet')
       : '') +
-    wa(
-      o.customerPhone,
-      'Hello ' + o.customerName + ', an update on your Lavish Garlands order ' + o.orderNumber + '.'
-    ) +
+    wa(o.customerPhone, updateMessage(o), 'Send WhatsApp Update') +
+    button('Print Slip', 'print:' + o._id) +
+    (o.paymentMode === 'COD' &&
+    o.orderStatus !== 'cancelled' &&
+    !o.refundState &&
+    !o.dispatchPending
+      ? button(
+          o.paymentStatus === 'paid' ? 'Edit payment' : 'Mark paid',
+          'payment:' + o._id,
+          'ops-gold'
+        )
+      : '') +
     '</div>' +
     ridePanel(o) +
     '</article>'
@@ -412,10 +440,30 @@ const kpiIcons = {
     'M3 7h11v9H3zM14 10h4l3 3v3h-7M7 19a1.5 1.5 0 1 0 0-.1M17 19a1.5 1.5 0 1 0 0-.1',
   Delivered: 'M5 12l4 4 10-10',
 };
+const ops = operations({
+  view,
+  run,
+  shell,
+  orders: () => orderRows,
+  visible: visibleOrders,
+  products: () => products,
+  page: () => page,
+  openOrders: () => {
+    filters = '';
+    search = '';
+    return view('Orders');
+  },
+});
 async function view(p) {
   page = p;
+  if (p === 'Inventory') return ops.inventory();
+  if (p === 'Vendors') return ops.suppliers();
   if (p === 'Dashboard') {
-    const [d, rows] = await Promise.all([get('dashboard'), get('orders')]);
+    const [d, rows, overview] = await Promise.all([
+      get('dashboard'),
+      get('orders'),
+      get('analytics'),
+    ]);
     orderRows = rows.reverse();
     shell(
       '<div class="lg-kpi">' +
@@ -461,13 +509,15 @@ async function view(p) {
         '</section><section class="lg-box lg-card-gold"><h3>Orders &amp; revenue · last 7 days</h3>' +
         chart(orderRows) +
         '</section></div><div class="lg-col"><section class="lg-box lg-card-gold"><h3>Quick actions</h3><div class="lg-quick">' +
+        newOrder() +
         ibtn('+ Add Garland', 'edit', 'lg-primary') +
         ibtn('View Pending Orders', 'pending', '') +
         ibtn('Courier & Payment Status', 'Settings', '') +
         ibtn('Store Settings', 'Settings', '') +
         '</div></section>' +
         (await integrations(true)) +
-        '</div></div>',
+        '</div></div>' +
+        analytics(overview),
       'Today in Hyderabad · Revenue includes collected payments for today’s orders.'
     );
   }
@@ -477,10 +527,27 @@ async function view(p) {
     if (server.get('status') === 'pending') server.delete('status');
     orderRows = (await get('orders' + (server.size ? '?' + server : ''))).reverse();
     shell(
-      '<form id="filter" class="lg-filter"><label>Status<select name="status"><option value="">Every status</option><option value="pending"' +
+      '<div class="lg-actions ops-actions">' +
+        newOrder() +
+        button('Export CSV', 'export') +
+        '</div><form id="filter" class="lg-filter"><label>Status<select name="status"><option value="">Every status</option><option value="pending"' +
         (f.get('status') === 'pending' ? ' selected' : '') +
         '>Pending crafting</option>' +
         options([...stages, 'cancelled'], f.get('status')) +
+        '</select></label>' +
+        '<label>Source<select name="source"><option value="">All sources</option>' +
+        ['online', 'whatsapp', 'walkin']
+          .map(
+            (x) =>
+              '<option value="' +
+              x +
+              '" ' +
+              (x === f.get('source') ? 'selected' : '') +
+              '>' +
+              label(x) +
+              '</option>'
+          )
+          .join('') +
         '</select></label>' +
         input('date', 'Delivery date', f.get('date'), 'type="date"') +
         '<label>Search<input type="search" id="order-search" name="q" placeholder="Order # or phone" autocomplete="off" value="' +
@@ -494,7 +561,8 @@ async function view(p) {
   if (p === 'Products') {
     products = await get('products');
     shell(
-      '<div class="lg-toolbar"><input type="search" id="product-search" aria-label="Search garlands" placeholder="Search garlands..." autocomplete="off" value="' +
+      stockNav() +
+        '<div class="lg-toolbar"><input type="search" id="product-search" aria-label="Search garlands" placeholder="Search garlands..." autocomplete="off" value="' +
         esc(productQuery) +
         '"><select id="product-category" aria-label="Category filter"><option value="">All categories</option>' +
         (config?.categories || [])
@@ -520,11 +588,11 @@ async function view(p) {
   if (p === 'Customers') {
     const [users, rows] = await Promise.all([get('customers'), get('orders')]);
     customerRows = users.map((u) => {
-      const mine = rows.filter((o) => o.customerId === u._id);
+      const mine = rows.filter((o) => o.customerPhone === u.phone);
       return {
         ...u,
-        count: mine.length,
-        spent: mine.filter((o) => o.paymentStatus === 'paid').reduce((a, o) => a + o.total, 0),
+        count: u.totalOrders,
+        spent: u.totalSpent,
         last: mine
           .map((o) => o.createdAt)
           .sort()
@@ -603,6 +671,7 @@ function productCards() {
               '<article class="lg-box lg-product"><img crossorigin="anonymous" class="lg-thumb" alt="" src="' +
               esc(imageUrl(v.images[0])) +
               '"><div class="lg-product-body"><div class="lg-tags">' +
+              stockBadge(v) +
               pill(v.category, 'gold') +
               pill(v.isActive ? 'Active' : 'Inactive', v.isActive ? 'ok' : 'warn') +
               '</div><h3>' +
@@ -610,6 +679,7 @@ function productCards() {
               '</h3><strong class="lg-amount">' +
               money(v.price) +
               '</strong><div class="lg-actions">' +
+              button('Adjust stock', 'stock:' + v._id) +
               ibtn('Edit', 'edit:' + v._id, '', 'Edit') +
               ibtn(v.isActive ? 'Deactivate' : 'Reactivate', 'toggle:' + v._id, 'lg-quiet', 'Off') +
               '</div></div></article>'
@@ -661,6 +731,7 @@ function edit(v = {}) {
     '<form class="lg-box lg-card-gold lg-form-grid" id="product" data-id="' +
       (v._id || '') +
       '">' +
+      stockFields(v) +
       input('name', 'Product name', v.name) +
       input('slug', 'URL slug', v.slug, 'pattern="[a-z0-9-]+"') +
       '<label>Category<select name="category">' +
@@ -765,6 +836,10 @@ async function submit(f) {
         price: +b.price,
         mrp: +b.mrp,
         leadTimeHours: +b.leadTimeHours,
+        stockQty: +b.stockQty,
+        lowStockThreshold: +b.lowStockThreshold,
+        trackStock: !!b.trackStock,
+        expectedStock: products.find((p) => p._id === id)?.stockQty,
         isFeatured: !!b.featured,
         tags: csv(b.tags),
       },
@@ -820,11 +895,11 @@ const onAction = (e) => {
       else await api(path, { isActive: true }, 'PATCH');
       await view('Products');
     }
-    if (op === 'history')
-      shell(
-        button('Back to customers', 'Customers') +
-          cards((await get('orders?customerId=' + id)).reverse())
-      );
+    if (op === 'history') {
+      orderRows = (await get('orders?customerId=' + id)).reverse();
+      shell(button('Back to customers', 'Customers') + cards(orderRows));
+    }
+    await ops.action(op, id);
     if (op === 'quotes') return quotes(id, status, mode);
     if (['dispatch', 'refund', 'simulate', 'collect'].includes(op)) {
       if (
@@ -836,7 +911,7 @@ const onAction = (e) => {
       if (
         op === 'refund' &&
         !confirm(
-          status === 'COD' ? 'Confirm cash has been returned in full?' : 'Issue a full refund?'
+          status === 'COD' ? 'Confirm payment has been returned in full?' : 'Issue a full refund?'
         )
       )
         return;
