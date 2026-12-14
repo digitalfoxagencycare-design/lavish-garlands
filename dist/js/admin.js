@@ -7,7 +7,7 @@ import {
   analytics,
   label,
   updateMessage,
-} from './operations.js';
+} from './operations.js?v=20261214';
 import {
   api,
   imageUrl,
@@ -27,7 +27,7 @@ import {
   lines,
   formatAddress,
   courier,
-} from './client.js?v=20261213b';
+} from './client.js?v=20261214';
 const root = el('#workspace'),
   msg = el('#feedback-admin');
 const pages = ['Dashboard', 'Orders', 'Products', 'Inventory', 'Vendors', 'Customers', 'Settings'];

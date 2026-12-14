@@ -8,7 +8,7 @@ import {
   formatAddress,
   title,
   lines,
-} from './client.js?v=20261213b';
+} from './client.js?v=20261214';
 const names = {
   online: 'Online',
   whatsapp: 'WhatsApp',

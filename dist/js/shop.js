@@ -17,7 +17,7 @@ import {
   lines,
   formatAddress,
   courier,
-} from './client.js';
+} from './client.js?v=20261214';
 const drawer = el('#drawer'),
   panel = el('#panel'),
   message = el('#shop-message'),
