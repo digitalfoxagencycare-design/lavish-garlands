@@ -8,7 +8,7 @@ import {
   formatAddress,
   title,
   lines,
-} from './client.js?v=20261217';
+} from './client.js?v=20261218';
 const names = {
   online: 'Online',
   whatsapp: 'WhatsApp',
@@ -107,13 +107,30 @@ export function analytics(a) {
     '</div>'
   );
 }
+// Money received so far (advance only, until the balance is collected).
+export function collectedAmount(o) {
+  if (o.orderStatus === 'cancelled') return 0;
+  if (o.paymentStatus === 'paid') return o.total;
+  if (o.paymentStatus === 'advance_paid') return o.advanceAmount ?? 0;
+  return 0;
+}
 export function updateMessage(o) {
   return [
     'Lavish Garlands · ' + o.orderNumber,
     'Hello ' + o.customerName + ',',
-    ...o.items.map((i) => i.name + ' × ' + i.qty + (i.customNote ? ' · ' + i.customNote : '')),
+    ...o.items.map(
+      (i) =>
+        i.name +
+        (i.variantLabel ? ' (' + i.variantLabel + ')' : '') +
+        ' × ' +
+        i.qty +
+        (i.customNote ? ' · ' + i.customNote : '')
+    ),
     o.customNotes,
     money(o.total) + ' · ' + title(o.paymentStatus),
+    o.paymentStatus === 'advance_paid'
+      ? 'Advance paid ' + money(o.advanceAmount) + ' · Balance due ' + money(o.balanceDue)
+      : '',
     o.deliveryDate + ' · ' + o.deliverySlot,
     title(o.orderStatus),
     o.courierTrackingId,
@@ -143,20 +160,34 @@ export function revenueRows(orders) {
   const days = new Map();
   for (const o of orders) {
     const d = new Date(o.createdAt).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
-    const v = days.get(d) ?? { orders: 0, paid: 0, revenue: 0, cod: 0, online: 0 };
+    const v = days.get(d) ?? { orders: 0, paid: 0, revenue: 0, cod: 0, online: 0, balance: 0 };
     v.orders++;
-    if (o.paymentStatus === 'paid' && o.orderStatus !== 'cancelled') {
+    const got = collectedAmount(o);
+    if (got) {
       v.paid++;
-      v.revenue += o.total;
-      v[o.paymentMode === 'COD' ? 'cod' : 'online'] += o.total;
+      v.revenue += got;
+      v.balance += o.paymentStatus === 'advance_paid' ? o.balanceDue : 0;
+      // Online is what the gateway took; any balance collected by hand counts as offline.
+      const online =
+        o.paymentMode === 'COD' ? 0 : o.paymentPlan === 'advance' ? o.advanceAmount : got;
+      v.online += online;
+      v.cod += got - online;
     }
     days.set(d, v);
   }
   return [
-    ['Date', 'Orders', 'Paid orders', 'Revenue INR', 'COD / offline INR', 'Online INR'],
+    [
+      'Date',
+      'Orders',
+      'Paid orders',
+      'Revenue INR',
+      'COD / offline INR',
+      'Online INR',
+      'Balance outstanding INR',
+    ],
     ...[...days]
       .sort(([a], [b]) => (a < b ? -1 : 1))
-      .map(([d, v]) => [d, v.orders, v.paid, v.revenue, v.cod, v.online]),
+      .map(([d, v]) => [d, v.orders, v.paid, v.revenue, v.cod, v.online, v.balance]),
   ];
 }
 function exportCsv(orders) {
@@ -177,6 +208,8 @@ function exportCsv(orders) {
       'Notes',
       'Delivery fee INR',
       'Rider',
+      'Advance paid INR',
+      'Balance due INR',
     ],
     ...orders.map((o) => [
       o.orderNumber,
@@ -191,7 +224,9 @@ function exportCsv(orders) {
         o.deliveryAddress.city,
         o.deliveryAddress.pincode,
       ].join(', '),
-      o.items.map((i) => i.name + ' × ' + i.qty).join(', '),
+      o.items
+        .map((i) => i.name + (i.variantLabel ? ' (' + i.variantLabel + ')' : '') + ' × ' + i.qty)
+        .join(', '),
       o.total,
       label(o.paymentMethod),
       o.paymentStatus,
@@ -199,6 +234,8 @@ function exportCsv(orders) {
       o.customNotes,
       o.deliveryFee,
       [o.riderName, o.riderPhone].filter(Boolean).join(' · '),
+      o.paymentPlan === 'advance' && o.paymentStatus !== 'pending' ? o.advanceAmount : '',
+      o.paymentStatus === 'advance_paid' ? o.balanceDue : '',
     ]),
   ];
   return downloadCsv('orders', data);
@@ -221,6 +258,10 @@ function printSlip(o) {
     '</p>' +
     row('Delivery', money(o.deliveryFee)) +
     row('Total', money(o.total)) +
+    (o.paymentPlan === 'advance'
+      ? row('Advance', money(o.advanceAmount)) +
+        row('Balance due', money(o.paymentStatus === 'paid' ? 0 : o.balanceDue))
+      : '') +
     row(label(o.paymentMethod), title(o.paymentStatus)) +
     row('Status', title(o.orderStatus));
   const native = window.Capacitor?.Plugins?.OrderDocuments;
@@ -271,7 +312,16 @@ const phoneField = (k, v = '') =>
   input(k, 'Phone', v, 'required type="tel" pattern="[6-9][0-9]{9}" maxlength="10"');
 async function manual(refresh) {
   const [products, s] = await Promise.all([get('products'), get('settings')]);
-  const list = products.filter((p) => p.isActive && (!p.trackStock || p.stockQty > 0));
+  // One choice per sellable option: each active variant, or the product itself.
+  const list = products
+    .filter((p) => p.isActive && (!p.trackStock || p.stockQty > 0))
+    .flatMap((p) =>
+      (p.variants || []).length
+        ? p.variants
+            .filter((v) => v.isActive)
+            .map((v) => ({ ...p, price: v.price, sku: v.sku, label: p.name + ' · ' + v.label }))
+        : [{ ...p, label: p.name }]
+    );
   if (!list.length) throw Error('Add an available product first');
   const f = openForm(
     'New order',
@@ -317,7 +367,12 @@ async function manual(refresh) {
   function items() {
     return [...holder.children].map((line) => {
       const p = list[line.querySelector('select').selectedIndex];
-      return { productId: p._id, price: p.price, qty: +line.querySelector('input').value };
+      return {
+        productId: p._id,
+        ...(p.sku ? { variantSku: p.sku } : {}),
+        price: p.price,
+        qty: +line.querySelector('input').value,
+      };
     });
   }
   function totals() {
@@ -325,7 +380,8 @@ async function manual(refresh) {
     const fee =
       f.elements.source.value === 'walkin' || subtotal >= s.freeDeliveryThreshold
         ? 0
-        : s.deliveryFee;
+        : ((s.zones || []).find((z) => z.pincodes.includes(f.elements.pincode.value))?.fee ??
+          s.deliveryFee);
     f.querySelector('#ops-total').innerHTML =
       row('Delivery', money(fee)) + row('Total', money(subtotal + fee));
   }
@@ -337,7 +393,7 @@ async function manual(refresh) {
       list
         .map(
           (p) =>
-            '<option value="' + p._id + '">' + esc(p.name) + ' · ' + money(p.price) + '</option>'
+            '<option value="' + p._id + '">' + esc(p.label) + ' · ' + money(p.price) + '</option>'
         )
         .join('') +
       '</select></label>' +

@@ -22,6 +22,8 @@ import {
   zoneFor,
   rider,
   publicOrder,
+  collected,
+  collectBalance,
 } from './commerce.js';
 import { slots, steps } from './models.js';
 const safe = ({ _id, name, email, phone, role, addresses, isActive }) => ({
@@ -251,7 +253,11 @@ export function appFor(
     if (q.status) filter.orderStatus = pickOne(q.status, [...steps, 'cancelled'], 'status');
     if (q.date) filter.deliveryDate = text(q.date, 10);
     if (q.payment)
-      filter.paymentStatus = pickOne(q.payment, ['pending', 'paid', 'refunded'], 'payment');
+      filter.paymentStatus = pickOne(
+        q.payment,
+        ['pending', 'advance_paid', 'paid', 'refunded'],
+        'payment'
+      );
     if (q.mode) filter.paymentMode = pickOne(q.mode, ['COD', 'RAZORPAY'], 'payment mode');
     if (q.slot) filter.deliverySlot = pickOne(q.slot, slots, 'slot');
     if (q.customerId) {
@@ -288,6 +294,25 @@ export function appFor(
     await audit(r, u, 'order.rider', row.orderNumber, { riderName: updated.riderName });
     return updated;
   });
+  // "Mark Balance Collected" for an advance order: the rest was paid offline.
+  route('post', '/admin/orders/:id/balance', 'admin', async (r, u, b, id) => {
+    const row = await r.one('Order', { _id: id });
+    check(row, 'Order not found', 404);
+    check(
+      row.orderStatus !== 'cancelled' && !row.refundState && !row.dispatchPending,
+      'Balance cannot be collected for this order',
+      409
+    );
+    const balance = row.balanceDue;
+    const updated = await r.save('Order', collectBalance(row, b.method ?? 'cash', clock()), {
+      paymentStatus: 'advance_paid',
+    });
+    await audit(r, u, 'order.balance', row.orderNumber, {
+      amount: balance,
+      method: b.method ?? 'cash',
+    });
+    return updated;
+  });
   route('get', '/admin/customers', 'admin', async (r, u, b, id, q) => {
     // Only admin views consolidate by phone. Customer routes always require the signed-in ID.
     const filter = q.phone ? { phone: text(q.phone, 10) } : {};
@@ -298,7 +323,7 @@ export function appFor(
     for (const o of await r.find('Order', filter.phone ? { customerPhone: filter.phone } : {})) {
       const stats = sums.get(o.customerPhone) ?? { totalOrders: 0, totalSpent: 0 };
       stats.totalOrders++;
-      if (o.paymentStatus === 'paid' && o.orderStatus !== 'cancelled') stats.totalSpent += o.total;
+      stats.totalSpent += collected(o);
       sums.set(o.customerPhone, stats);
     }
     return customers.map((v) => ({

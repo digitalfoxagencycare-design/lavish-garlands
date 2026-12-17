@@ -93,6 +93,7 @@ export const lines = (o) =>
         i.qty +
         ' × ' +
         esc(i.name) +
+        (i.variantLabel ? ' (' + esc(i.variantLabel) + ')' : '') +
         ' · ' +
         money(i.price * i.qty) +
         (i.customNote ? '<br><i>' + esc(i.customNote) + '</i>' : '') +

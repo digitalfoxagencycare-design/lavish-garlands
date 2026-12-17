@@ -1,6 +1,6 @@
 import { createHmac, timingSafeEqual, randomBytes } from 'node:crypto';
 import { check } from '../security.js';
-import { audit, restoreStock } from '../commerce.js';
+import { audit, restoreStock, settled } from '../commerce.js';
 
 const mac = (key, data) => createHmac('sha256', key).update(data).digest();
 function verify(key, data, sig) {
@@ -12,7 +12,9 @@ function verify(key, data, sig) {
     403
   );
 }
-const amount = (o) => {
+// Paise charged online: the advance for an advance order, otherwise the full total.
+// Recomputed from stored server-side prices on every gateway call.
+export const amount = (o) => {
   const n = o.items.reduce((sum, i) => sum + i.price * i.qty, 0);
   check(
     n === o.subtotal &&
@@ -22,9 +24,19 @@ const amount = (o) => {
     'Incorrect order total',
     409
   );
-  return o.total * 100;
+  if (o.paymentPlan !== 'advance') return o.total * 100;
+  const adv = o.advanceAmount;
+  check(
+    Number.isSafeInteger(adv) &&
+      adv >= 1 &&
+      adv < o.total &&
+      adv + (o.balanceDue ?? 0) + (o.balanceCollected ?? 0) === o.total,
+    'Incorrect advance amount',
+    409
+  );
+  return adv * 100;
 };
-const paid = (o) => o.paymentStatus === 'paid' || o.paymentStatus === 'refunded';
+const paid = (o) => settled(o) || o.paymentStatus === 'refunded';
 function validatePayment(o, p) {
   check(
     p.order_id === o.razorpayOrderId &&
@@ -42,7 +54,7 @@ async function capture(r, o, p, u) {
     return o;
   }
   o.razorpayPaymentId = p.id;
-  o.paymentStatus = 'paid';
+  o.paymentStatus = o.paymentPlan === 'advance' ? 'advance_paid' : 'paid';
   if (o.orderStatus === 'placed') {
     o.orderStatus = 'confirmed';
     o.statusHistory.push({ status: 'confirmed', at: new Date(), actor: o.customerId });
@@ -61,7 +73,7 @@ async function refunded(r, o, p, u) {
     409
   );
   if (o.paymentStatus === 'refunded') return o;
-  check(o.paymentStatus === 'paid', 'Capture missing', 409);
+  check(settled(o), 'Capture missing', 409);
   o.paymentStatus = 'refunded';
   o.refundState = 'processed';
   o.refundId = p.id;
@@ -70,7 +82,12 @@ async function refunded(r, o, p, u) {
     o.orderStatus = 'cancelled';
     o.statusHistory.push({ status: 'cancelled', actor: u?._id || o.customerId, at: new Date() });
   }
-  await audit(r, u, 'refund.processed', o.orderNumber, { id: p.id });
+  // Only the online amount goes back through the gateway. A balance collected offline
+  // for an advance order is recorded here so the florist returns it by hand.
+  await audit(r, u, 'refund.processed', o.orderNumber, {
+    id: p.id,
+    ...(o.balanceCollected ? { offlineBalanceToReturn: o.balanceCollected } : {}),
+  });
   return r.save('Order', o);
 }
 
@@ -210,7 +227,7 @@ export function payments(api, { db, order, env, sandbox, post }) {
     const o = await db.run(async (r) => {
       const row = await order(r, user, params.id);
       check(
-        row.paymentStatus === 'paid' &&
+        settled(row) &&
           !row.refundState &&
           !row.dispatchPending &&
           row.orderStatus !== 'out_for_delivery',

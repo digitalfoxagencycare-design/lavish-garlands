@@ -8,7 +8,8 @@ import {
   label,
   updateMessage,
   downloadCsv,
-} from './operations.js?v=20261217';
+  collectedAmount,
+} from './operations.js?v=20261218';
 import {
   api,
   imageUrl,
@@ -28,7 +29,7 @@ import {
   lines,
   formatAddress,
   courier,
-} from './client.js?v=20261217';
+} from './client.js?v=20261218';
 const root = el('#workspace'),
   msg = el('#feedback-admin');
 const pages = ['Dashboard', 'Orders', 'Products', 'Inventory', 'Vendors', 'Customers', 'Settings'];
@@ -88,13 +89,15 @@ const statusPill = (s) => pill(title(s), stateClass[s] || 'new');
 const payPill = (o) =>
   o.paymentStatus === 'paid'
     ? pill('Paid', 'ok')
-    : o.paymentStatus === 'refunded'
-      ? pill('Refunded', 'bad')
-      : o.paymentStatus === 'failed'
-        ? pill('Failed', 'bad')
-        : o.paymentMode === 'COD'
-          ? pill('Pending', 'gold')
-          : pill('Pending', 'warn');
+    : o.paymentStatus === 'advance_paid'
+      ? pill('Advance paid', 'gold')
+      : o.paymentStatus === 'refunded'
+        ? pill('Refunded', 'bad')
+        : o.paymentStatus === 'failed'
+          ? pill('Failed', 'bad')
+          : o.paymentMode === 'COD'
+            ? pill('Pending', 'gold')
+            : pill('Pending', 'warn');
 const slots = ['Morning 6-9 AM', 'Midday 9 AM-1 PM', 'Afternoon 1-5 PM', 'Evening 5-9 PM'];
 const csv = (v = '') =>
   v
@@ -114,6 +117,30 @@ function parseZones(v = '') {
       return { name, fee: +fee, pincodes: csv(pins) };
     });
 }
+// One option per line: "Label | price | SKU | off". The server validates and upper-cases SKUs.
+function parseVariants(v = '') {
+  return v
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => {
+      const [label = '', price = '', sku = '', state = ''] = line
+        .split('|')
+        .map((x) => x?.trim() ?? '');
+      if (
+        !label ||
+        !/^\d+$/.test(price) ||
+        !sku ||
+        !['', 'on', 'off'].includes(state.toLowerCase())
+      )
+        throw Error('Write each option as: Label | price | SKU | off (optional)');
+      return { label, price: +price, sku, isActive: state.toLowerCase() !== 'off' };
+    });
+}
+const variantText = (rows = []) =>
+  rows
+    .map((x) => [x.label, x.price, x.sku, x.isActive ? '' : 'off'].filter(Boolean).join(' | '))
+    .join('\n');
 const zoneText = (zones = []) =>
   zones.map((z) => z.name + ' | ' + z.fee + ' | ' + z.pincodes.join(', ')).join('\n');
 let page,
@@ -204,6 +231,35 @@ async function integrations(compact = false) {
     '</div></section>'
   );
 }
+// Advance orders: what was paid online, what is still due, and the collection action.
+function balanceBlock(o) {
+  if (o.paymentPlan !== 'advance') return '';
+  const due = o.paymentStatus === 'paid' || o.paymentStatus === 'refunded' ? 0 : o.balanceDue;
+  return (
+    '<p class="lg-balance">' +
+    (o.paymentStatus === 'pending' ? 'Advance due online · ' : 'Advance paid · ') +
+    money(o.advanceAmount) +
+    ' · Balance due · <b>' +
+    money(due) +
+    '</b>' +
+    (o.balanceCollected
+      ? ' · Balance collected · ' + money(o.balanceCollected) + ' (' + label(o.balanceMethod) + ')'
+      : '') +
+    '</p>' +
+    (o.paymentStatus === 'advance_paid' &&
+    o.orderStatus !== 'cancelled' &&
+    !o.refundState &&
+    !o.dispatchPending
+      ? '<form class="lg-actions" data-balance="' +
+        esc(o._id) +
+        '"><label>Collected by<select name="method">' +
+        ['cash', 'upi', 'bank_transfer']
+          .map((m) => '<option value="' + m + '">' + esc(label(m)) + '</option>')
+          .join('') +
+        '</select></label><button class="ops-gold">Mark Balance Collected</button></form>'
+      : '')
+  );
+}
 // In-house driver details. Saved before dispatch so "Self delivery" carries them.
 function riderForm(o) {
   const editable =
@@ -233,12 +289,16 @@ function ridePanel(o) {
     (o.paymentPending || o.dispatchPending || o.refundState === 'pending'
       ? '<p>Operation pending · check provider before retrying</p>'
       : '') +
-    (o.paymentStatus === 'paid' &&
+    (['paid', 'advance_paid'].includes(o.paymentStatus) &&
     !o.refundState &&
     !o.dispatchPending &&
     o.orderStatus !== 'out_for_delivery'
       ? button(
-          o.paymentMode === 'COD' ? 'Record refund' : 'Refund payment',
+          o.paymentMode === 'COD'
+            ? 'Record refund'
+            : o.paymentPlan === 'advance'
+              ? 'Refund advance'
+              : 'Refund payment',
           'refund:' + id + ':' + o.paymentMode
         )
       : '') +
@@ -346,17 +406,23 @@ function orderCard(o) {
     (next &&
     i !== 2 &&
     (!o.courierMode || o.courierMode === 'self') &&
-    (o.paymentMode === 'COD' || o.paymentStatus === 'paid')
+    (o.paymentMode === 'COD' || ['paid', 'advance_paid'].includes(o.paymentStatus))
       ? button(
           next === 'delivered' && o.paymentMode === 'COD' && o.paymentStatus !== 'paid'
             ? 'Confirm COD & deliver'
-            : 'Mark ' + title(next),
+            : next === 'delivered' && o.paymentStatus === 'advance_paid'
+              ? 'Confirm balance & deliver'
+              : 'Mark ' + title(next),
           'advance:' +
             o._id +
             ':' +
             next +
             ':' +
-            (o.paymentStatus === 'paid' ? 'paid' : o.paymentMode),
+            (o.paymentStatus === 'paid'
+              ? 'paid'
+              : o.paymentStatus === 'advance_paid'
+                ? 'BALANCE'
+                : o.paymentMode),
           'lg-primary'
         )
       : '') +
@@ -376,6 +442,7 @@ function orderCard(o) {
         )
       : '') +
     '</div>' +
+    balanceBlock(o) +
     riderForm(o) +
     ridePanel(o) +
     '</article>'
@@ -417,7 +484,7 @@ function chart(rows) {
     return {
       d,
       n: today.length,
-      r: today.filter((o) => o.paymentStatus === 'paid').reduce((a, o) => a + o.total, 0),
+      r: today.reduce((a, o) => a + collectedAmount(o), 0),
     };
   });
   const maxN = Math.max(1, ...data.map((x) => x.n)),
@@ -478,6 +545,7 @@ const kpiIcons = {
   'Total revenue': 'M4 19h16M6 16V9M11 16V5M16 16v-4',
   'Deliveries today': 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4',
   'Upcoming deliveries': 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4M9 15h6',
+  'Balance due': 'M7 5h10M7 9h10M7 5c5 0 5 8 0 8h-1l7 6M4 20h16',
   'Low stock · disabled': 'M12 4 2 20h20L12 4Zm0 6v5m0 3v.1',
 };
 const ops = operations({
@@ -516,6 +584,7 @@ async function view(p) {
           ['Total revenue', money(d.totalRevenue ?? 0)],
           ['Deliveries today', d.todayDeliveries ?? 0],
           ['Upcoming deliveries', d.upcomingDeliveries ?? 0],
+          ['Balance due', money(d.balanceOutstanding ?? 0)],
           ['Low stock · disabled', (d.lowStockProducts ?? 0) + ' · ' + (d.disabledProducts ?? 0)],
         ]
           .map(
@@ -595,7 +664,7 @@ async function view(p) {
           .join('') +
         '</select></label>' +
         '<label>Payment<select name="payment"><option value="">Any payment</option>' +
-        ['pending', 'paid', 'refunded']
+        ['pending', 'advance_paid', 'paid', 'refunded']
           .map(
             (x) =>
               '<option value="' +
@@ -603,7 +672,12 @@ async function view(p) {
               '"' +
               (x === f.get('payment') ? ' selected' : '') +
               '>' +
-              { pending: 'Awaiting payment', paid: 'Paid orders', refunded: 'Refunded orders' }[x] +
+              {
+                pending: 'Awaiting payment',
+                advance_paid: 'Advance paid · balance due',
+                paid: 'Paid orders',
+                refunded: 'Refunded orders',
+              }[x] +
               '</option>'
           )
           .join('') +
@@ -737,6 +811,21 @@ async function view(p) {
               '</label>'
           )
           .join('') +
+        '</fieldset><fieldset><legend>Advance payment</legend><label><input type="checkbox" name="advancePaymentEnabled"' +
+        (config.advancePaymentEnabled ? ' checked' : '') +
+        '> Let customers pay part online and the rest on delivery</label>' +
+        input(
+          'advancePercent',
+          'Advance (% of order total)',
+          config.advancePercent ?? 50,
+          'type="number" required min="10" max="90" step="1"'
+        ) +
+        input(
+          'advanceMinOrder',
+          'Minimum order for advance (₹)',
+          config.advanceMinOrder ?? 0,
+          'type="number" required min="0" step="1"'
+        ) +
         '</fieldset><div class="lg-savebar"><button class="lg-primary">Save settings</button></div></form><div>' +
         (await integrations()) +
         '</div></div>',
@@ -763,6 +852,7 @@ function productCards() {
               stockBadge(v) +
               pill(v.category, 'gold') +
               pill(v.isActive ? 'Active' : 'Inactive', v.isActive ? 'ok' : 'warn') +
+              ((v.variants || []).length ? pill(v.variants.length + ' options', 'info') : '') +
               '</div><h3>' +
               esc(v.name) +
               '</h3><strong class="lg-amount">' +
@@ -841,6 +931,9 @@ function edit(v = {}) {
       '</textarea></label>' +
       input('freshnessNote', 'Freshness note', v.freshnessNote, '') +
       input('tags', 'Tags', (v.tags || []).join(', '), '') +
+      '<label>Options · one per line: Label | price | SKU | off (optional)<textarea name="variants" rows="4" placeholder="3 ft | 1500 | RV-3FT">' +
+      esc(variantText(v.variants)) +
+      '</textarea><small>Leave empty to sell at one price. Add "off" to hide an option.</small></label>' +
       '<label><input type="checkbox" name="featured" ' +
       (v.isFeatured ? 'checked' : '') +
       '> Featured</label><label>Photo · JPEG, WebP or PNG<input type="file" accept="image/jpeg,image/webp,image/png" name="photo" ' +
@@ -890,6 +983,12 @@ async function submit(f) {
     filters = '?' + new URLSearchParams(Object.entries(rest).filter(([, v]) => v));
     return view('Orders');
   }
+  if (f.dataset.balance) {
+    await api('admin/orders/' + f.dataset.balance + '/balance', { method: b.method });
+    await view(page === 'Dashboard' ? page : 'Orders');
+    msg.textContent = 'Balance collected';
+    return;
+  }
   if (f.dataset.rider) {
     await api(
       'admin/orders/' + f.dataset.rider + '/rider',
@@ -911,6 +1010,9 @@ async function submit(f) {
         categories: csv(b.categories),
         deliveryFee: +b.deliveryFee,
         freeDeliveryThreshold: +b.freeDeliveryThreshold,
+        advancePaymentEnabled: !!b.advancePaymentEnabled,
+        advancePercent: +b.advancePercent,
+        advanceMinOrder: +b.advanceMinOrder,
         deliverySlots: new FormData(f).getAll('slot'),
         zones: parseZones(zones),
         blockedDates: csv(blockedDates),
@@ -944,6 +1046,7 @@ async function submit(f) {
         expectedStock: products.find((p) => p._id === id)?.stockQty,
         isFeatured: !!b.featured,
         tags: csv(b.tags),
+        variants: parseVariants(b.variants),
       },
       id ? 'PATCH' : 'POST'
     );
@@ -1043,6 +1146,12 @@ const onAction = (e) => {
         status === 'delivered' &&
         mode === 'COD' &&
         !confirm('Has the full COD payment been collected?')
+      )
+        return;
+      if (
+        status === 'delivered' &&
+        mode === 'BALANCE' &&
+        !confirm('Has the remaining balance been collected in cash?')
       )
         return;
       await api(
