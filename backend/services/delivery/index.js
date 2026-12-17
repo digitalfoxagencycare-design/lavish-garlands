@@ -1,6 +1,6 @@
 import { randomUUID, timingSafeEqual, createHash } from 'node:crypto';
 import { check, text } from '../../security.js';
-import { audit, settings, restoreStock, rider } from '../../commerce.js';
+import { audit, settings, restoreStock, rider, settled } from '../../commerce.js';
 import { shiprocketQuick } from './shiprocketQuick.js';
 import { shadowfax } from './shadowfax.js';
 import { borzo } from './borzo.js';
@@ -148,17 +148,23 @@ export function delivery(api, { db, env: e, sandbox, order, post, guard }, mode)
       'Check dispatch mode',
       409
     );
-    const validate = (o) =>
+    const validate = (o) => {
+      check(
+        self || o.paymentStatus !== 'advance_paid',
+        'Collect the balance before courier dispatch, or use self delivery',
+        409
+      );
       check(
         o.orderStatus === 'crafting' &&
           !o.courierTrackingId &&
           !o.dispatchPending &&
           !o.refundState &&
-          (o.paymentMode === 'COD' || o.paymentStatus === 'paid') &&
+          (o.paymentMode === 'COD' || settled(o)) &&
           (p.mode !== 'live' || o.paymentMode === 'COD' || o.gatewayMode === 'live'),
         'Order not dispatchable',
         409
       );
+    };
     const ctx = await db.run(async (r) => {
       const o = await order(r, user, params.id);
       validate(o);

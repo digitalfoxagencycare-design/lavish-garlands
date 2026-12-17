@@ -17,7 +17,7 @@ import {
   lines,
   formatAddress,
   courier,
-} from './client.js?v=20261217';
+} from './client.js?v=20261218';
 const drawer = el('#drawer'),
   panel = el('#panel'),
   message = el('#shop-message'),
@@ -44,6 +44,20 @@ const saved = () => {
 };
 let bag = saved();
 const itemOf = (l) => products.find((p) => p.slug === l.slug);
+const activeVariants = (p) => (p?.variants || []).filter((v) => v.isActive);
+// Price and option label for a bag line, or null when the product or option is gone.
+function lineOf(l) {
+  const p = itemOf(l);
+  if (!p) return null;
+  if (!(p.variants || []).length) return l.sku ? null : { p, price: p.price, label: '' };
+  const v = activeVariants(p).find((x) => x.sku === l.sku);
+  return v ? { p, price: v.price, label: v.label } : null;
+}
+const lineName = (l) => itemOf(l).name + (lineOf(l)?.label ? ' · ' + lineOf(l).label : '');
+const fromPrice = (p) => {
+  const prices = activeVariants(p).map((v) => v.price);
+  return prices.length ? 'From ' + money(Math.min(...prices)) : money(p.price);
+};
 const count = () => {
   sessionStorage.setItem('lg-bag', JSON.stringify(bag));
   el('#shop-bag').textContent = 'Bag (' + bag.reduce((a, l) => a + l.qty, 0) + ')';
@@ -88,11 +102,13 @@ function render() {
           '</span></button><small class="lg-slot-badge">Delivery slots · ready in ' +
           p.leadTimeHours +
           ' hrs</small><div class="lg-row"><b>' +
-          money(p.price) +
+          fromPrice(p) +
           '</b>' +
           (p.trackStock && p.stockQty === 0
             ? '<button disabled>Out of stock</button>'
-            : button('+ Quick add', 'add:' + p.slug)) +
+            : (p.variants || []).length
+              ? button('Choose option', 'item:' + p.slug)
+              : button('+ Quick add', 'add:' + p.slug)) +
           '</div></div>'
       )
       .join('') || '<p>No matching flowers. Try another name.</p>';
@@ -135,7 +151,7 @@ function detail(p) {
       '</small><h2>' +
       esc(p.name) +
       '</h2><b>' +
-      money(p.price) +
+      fromPrice(p) +
       '</b><p>' +
       esc(p.description) +
       '</p><p>' +
@@ -143,6 +159,24 @@ function detail(p) {
       ' Allow ' +
       p.leadTimeHours +
       ' hours.</p><form id="detail">' +
+      (activeVariants(p).length
+        ? '<label>Option<select name="variant" required>' +
+          activeVariants(p)
+            .map(
+              (v) =>
+                '<option value="' +
+                esc(v.sku) +
+                '">' +
+                esc(v.label) +
+                ' · ' +
+                money(v.price) +
+                '</option>'
+            )
+            .join('') +
+          '</select></label>'
+        : (p.variants || []).length
+          ? '<p>All options are currently unavailable.</p>'
+          : '') +
       schedule() +
       input('note', 'Colour or length preference', '', 'maxlength="300"') +
       '<button class="lg-primary">Add to bag</button></form>'
@@ -155,15 +189,17 @@ function ensureAvailable(p) {
   )
     throw Error('Only ' + p.stockQty + ' available for ' + p.name);
 }
-function add(p, note = '') {
+function add(p, note = '', sku) {
+  if ((p.variants || []).length && !activeVariants(p).some((v) => v.sku === sku))
+    throw Error('Choose an available option for ' + p.name);
   ensureAvailable(p);
-  const row = bag.find((l) => l.slug === p.slug && l.customNote === note);
+  const row = bag.find((l) => l.slug === p.slug && l.customNote === note && l.sku === sku);
   if (row) row.qty = Math.min(99, row.qty + 1);
-  else bag.push({ slug: p.slug, qty: 1, customNote: note });
+  else bag.push({ slug: p.slug, qty: 1, customNote: note, ...(sku ? { sku } : {}) });
   count();
   cart();
 }
-const subtotal = () => bag.reduce((s, l) => s + l.qty * itemOf(l).price, 0);
+const subtotal = () => bag.reduce((s, l) => s + l.qty * lineOf(l).price, 0);
 // Zone fee for the chosen PIN, else the flat fee (mirrors the API).
 const zoneFee = (code) =>
   (store.zones || []).find((z) => z.pincodes.includes(code))?.fee ?? store.deliveryFee;
@@ -181,7 +217,7 @@ function summary() {
   );
 }
 function cart() {
-  const missing = bag.some((l) => !itemOf(l));
+  const missing = bag.some((l) => !lineOf(l));
   show(
     '<h2>Your bag</h2>' +
       bag
@@ -191,7 +227,7 @@ function cart() {
             '<div class="lg-line">' +
             (p ? image(p) : '') +
             '<div><b>' +
-            esc(p?.name || 'Unavailable') +
+            esc(lineOf(l) ? lineName(l) : p?.name || 'Unavailable') +
             '</b><p>' +
             esc(l.customNote) +
             '</p>' +
@@ -201,7 +237,7 @@ function cart() {
             ' ' +
             button('+', 'more:' + i) +
             '</div><b>' +
-            (p ? money(p.price * l.qty) : '') +
+            (lineOf(l) ? money(lineOf(l).price * l.qty) : '') +
             '</b></div>'
           );
         })
@@ -215,7 +251,7 @@ function cart() {
               ? button('Checkout', 'checkout', 'lg-primary')
               : support(
                   'Please confirm availability for ' +
-                    bag.map((l) => l.qty + ' × ' + itemOf(l).name + ' ' + l.customNote).join(', ') +
+                    bag.map((l) => l.qty + ' × ' + lineName(l) + ' ' + l.customNote).join(', ') +
                     ' ' +
                     date +
                     ' ' +
@@ -271,9 +307,9 @@ function checkout(user) {
             '<div>' +
             l.qty +
             ' × ' +
-            esc(itemOf(l).name) +
+            esc(lineName(l)) +
             ' · ' +
-            money(l.qty * itemOf(l).price) +
+            money(l.qty * lineOf(l).price) +
             '</div>'
         )
         .join('') +
@@ -283,10 +319,37 @@ function checkout(user) {
         ? ''
         : '<label><input type="radio" name="mode" value="RAZORPAY"> Razorpay · UPI / Cards / Netbanking ' +
           (gateway === 'live' ? '' : gateway === 'mock' ? '(Mock · no charge)' : '(Test mode)') +
-          '</label>') +
+          '</label>' +
+          advanceOption()) +
       '<button class="lg-primary" id="place-order">Place COD order</button></form>'
   );
 }
+// Mirrors the server rule; the server recomputes the amount and has the final say.
+function advanceOption() {
+  if (!store.advancePaymentEnabled) return '';
+  const sum = subtotal(),
+    total = sum + (sum >= store.freeDeliveryThreshold ? 0 : zoneFee(pin)),
+    advance = Math.ceil((total * (store.advancePercent ?? 50)) / 100);
+  if (total < (store.advanceMinOrder ?? 0) || advance >= total) return '';
+  return (
+    '<label><input type="radio" name="mode" value="ADVANCE"> Pay ' +
+    (store.advancePercent ?? 50) +
+    '% advance online (about ' +
+    money(advance) +
+    '), rest on delivery</label>'
+  );
+}
+const paymentLine = (o) =>
+  o.paymentPlan === 'advance'
+    ? '<p>' +
+      (o.paymentStatus === 'pending' ? 'Advance due online · ' : 'Advance paid · ') +
+      money(o.advanceAmount) +
+      ' · Balance due · ' +
+      money(
+        o.paymentStatus === 'advance_paid' || o.paymentStatus === 'pending' ? o.balanceDue : 0
+      ) +
+      '</p>'
+    : '';
 async function orders() {
   const rows = (await api('orders')).reverse();
   const pending = JSON.parse(sessionStorage.getItem('lg-pending') || 'null');
@@ -352,8 +415,9 @@ function track(o) {
       ' · ' +
       o.paymentMode +
       ' · ' +
-      o.paymentStatus +
+      o.paymentStatus.replace('_', ' ') +
       '</b>' +
+      paymentLine(o) +
       courier(o) +
       (o.riderName && o.orderStatus === 'out_for_delivery'
         ? '<p>Delivery partner · ' +
@@ -411,12 +475,13 @@ async function submit(f) {
     nowIst.slice(11, 16) >= store.sameDayCutoff
   )
     throw Error('Same-day orders close at ' + store.sameDayCutoff + ' IST. Choose a later date.');
-  if (f.id === 'detail') return add(selected, b.note);
+  if (f.id === 'detail') return add(selected, b.note, b.variant || undefined);
   const payload = {
     items: bag.map((l) => ({
       productId: itemOf(l)._id,
+      ...(l.sku ? { variantSku: l.sku } : {}),
       qty: l.qty,
-      price: itemOf(l).price,
+      price: lineOf(l).price,
       customNote: l.customNote,
     })),
     deliveryAddress: {
@@ -429,7 +494,8 @@ async function submit(f) {
     },
     deliveryDate: date,
     deliverySlot: slot,
-    paymentMode: b.mode,
+    paymentMode: b.mode === 'ADVANCE' ? 'RAZORPAY' : b.mode,
+    ...(b.mode === 'ADVANCE' ? { paymentPlan: 'advance' } : {}),
     saveAddress: !!b.save,
   };
   const pending = JSON.parse(sessionStorage.getItem('lg-pending') || 'null');
@@ -569,7 +635,11 @@ panel.addEventListener('submit', (e) => {
 panel.addEventListener('input', (e) => {
   if (e.target.name === 'mode')
     el('#place-order').textContent =
-      e.target.value === 'COD' ? 'Place COD order' : 'Pay with Razorpay';
+      e.target.value === 'COD'
+        ? 'Place COD order'
+        : e.target.value === 'ADVANCE'
+          ? 'Pay advance with Razorpay'
+          : 'Pay with Razorpay';
   if (e.target.name === 'pin') {
     const v = e.target.value;
     el('#pin-result').textContent =

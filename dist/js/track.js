@@ -43,7 +43,9 @@ function render(o) {
       })
       .join('') +
     '</ol><p>' +
-    o.items.map((i) => esc(i.qty + ' × ' + i.name)).join('<br>') +
+    o.items
+      .map((i) => esc(i.qty + ' × ' + i.name + (i.variantLabel ? ' (' + i.variantLabel + ')' : '')))
+      .join('<br>') +
     '</p><p><strong>₹' +
     Number(o.total).toLocaleString('en-IN') +
     '</strong> · ' +
@@ -51,6 +53,16 @@ function render(o) {
     ' · ' +
     esc(title(o.paymentStatus)) +
     '</p>' +
+    (o.paymentPlan === 'advance'
+      ? '<p>' +
+        (o.paymentStatus === 'pending' ? 'Advance due online · ₹' : 'Advance paid · ₹') +
+        Number(o.advanceAmount).toLocaleString('en-IN') +
+        ' · Balance due · ₹' +
+        Number(
+          o.paymentStatus === 'paid' || o.paymentStatus === 'refunded' ? 0 : o.balanceDue
+        ).toLocaleString('en-IN') +
+        '</p>'
+      : '') +
     (o.paymentRetry
       ? '<p role="alert">Your last online payment did not complete. Sign in on the store and open My orders to retry.</p>'
       : '') +

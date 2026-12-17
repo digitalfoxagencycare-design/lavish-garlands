@@ -191,6 +191,7 @@ test('Lavish D2C API lifecycle', async (t) => {
     outForDelivery: 0,
     delivered: 1,
     totalRevenue: 4998,
+    balanceOutstanding: 0,
     todayDeliveries: 0,
     upcomingDeliveries: 0,
     lowStockProducts: 0,

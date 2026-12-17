@@ -52,6 +52,16 @@ const defs = {
     stockQty: { ...number, default: 50 },
     lowStockThreshold: { ...number, default: 5 },
     trackStock: { type: Boolean, default: true },
+    // Optional sellable options (e.g. "3 ft", "Pair"), each with its own explicit price.
+    variants: [
+      {
+        _id: false,
+        sku: { ...str, match: /^[A-Z0-9-]{1,40}$/ },
+        label: str,
+        price: { ...number, min: 1 },
+        isActive: { type: Boolean, default: true },
+      },
+    ],
   },
   Order: {
     source: { ...choice(['online', 'whatsapp', 'walkin']), default: 'online' },
@@ -73,6 +83,8 @@ const defs = {
         qty: { ...number, min: 1 },
         customNote: String,
         stockDeducted: Boolean,
+        variantSku: String,
+        variantLabel: String,
       },
     ],
     deliveryAddress: { type: address, required: true },
@@ -83,7 +95,14 @@ const defs = {
     discount: number,
     total: number,
     paymentMode: choice(['RAZORPAY', 'COD']),
-    paymentStatus: choice(['pending', 'paid', 'refunded']),
+    paymentStatus: choice(['pending', 'advance_paid', 'paid', 'refunded']),
+    // 'advance': only advanceAmount is charged online; balanceDue is collected later.
+    paymentPlan: { type: String, enum: ['full', 'advance'] },
+    advanceAmount: { type: Number, min: 0 },
+    balanceDue: { type: Number, min: 0 },
+    balanceCollected: { type: Number, min: 0 },
+    balanceMethod: String,
+    balanceCollectedAt: Date,
     gatewayMode: String,
     paymentPending: Boolean,
     refundState: String,
@@ -163,6 +182,11 @@ const defs = {
     sameDayCutoff: String,
     // IST dates (YYYY-MM-DD) with no deliveries, e.g. florist holidays.
     blockedDates: [String],
+    advancePaymentEnabled: Boolean,
+    // Whole percent of the order total charged online for an advance payment.
+    advancePercent: { type: Number, min: 10, max: 90 },
+    // Orders below this total (INR) cannot use advance payment.
+    advanceMinOrder: { type: Number, min: 0 },
   },
   Audit: {
     actorId: Schema.Types.ObjectId,

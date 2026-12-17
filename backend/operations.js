@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { check, text } from './security.js';
-import { audit, place, today } from './commerce.js';
+import { audit, place, today, collected } from './commerce.js';
 const methods = ['cash', 'upi', 'bank_transfer'];
 const note = (v) => text(v ?? '', 800, false);
 function phone(value) {
@@ -239,7 +239,7 @@ export function operations(route, clock, gateway) {
         return {
           name,
           count: rows.length,
-          revenue: rows.reduce((s, o) => s + (o.paymentStatus === 'paid' ? o.total : 0), 0),
+          revenue: rows.reduce((s, o) => s + collected(o), 0),
         };
       });
     }

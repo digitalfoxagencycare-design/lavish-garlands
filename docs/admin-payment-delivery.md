@@ -24,7 +24,13 @@ Only the next step is allowed. Cancelling restores stock. Each change is added t
 - `POST /payments/razorpay/webhook` checks `X-Razorpay-Signature` over the raw request body. It handles `payment.captured`, `payment.failed` and `refund.processed`. Repeated events do not change the order again.
 - COD orders are marked paid when the admin confirms cash at delivery, or with **Mark paid** (cash, UPI or bank transfer).
 - Refunds are full refunds with a stable idempotency key. A failed gateway call releases the lock so the admin can retry.
-- Partial or advance payments are not supported. The order schema has one total and one payment status.
+- **Advance payment** (Settings → Advance payment): when it is on and the order total reaches the minimum, checkout offers _Pay full online_, _Pay advance online (rest on delivery)_ or _COD_. The server works out `advanceAmount = ceil(total × percent / 100)` and `balanceDue = total − advanceAmount` from its own prices and ignores any amount the browser sends. Razorpay is asked for exactly the advance, and verify, webhook and refund all check that amount. After capture the payment status is `advance_paid`.
+- The balance is collected by hand: **Mark Balance Collected** (cash, UPI or bank transfer), or **Confirm balance & deliver** for self delivery. Courier dispatch is blocked while a balance is due, because courier COD would ask for the full total. A refund returns only the online advance; any balance already collected is noted in the audit log for the florist to return by hand.
+- Revenue counts money received: the advance until the balance is collected, then the full total.
+
+## Product options
+
+Each product can have up to 12 options, written in the product form as `Label | price | SKU | off`. For example, `4 ft | 2999 | RRL-4FT` adds an option, and `| off` at the end hides it. Each option has its own price. Stock is shared by all options of a product. A product with options must be ordered by SKU, and a product without options is ordered exactly as before. Order lines store `variantSku` and `variantLabel`.
 
 ## Delivery
 

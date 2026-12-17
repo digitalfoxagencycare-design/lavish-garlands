@@ -68,10 +68,15 @@ export function configure(old, b) {
     ),
     'Use YYYY-MM-DD for blocked dates'
   );
+  check(typeof (v.advancePaymentEnabled ?? false) === 'boolean', 'Check advance payment setting');
+  const advancePercent = num(v.advancePercent ?? 50, 90, 10);
   return {
     ...old,
     zones,
     sameDayCutoff,
+    advancePaymentEnabled: v.advancePaymentEnabled ?? false,
+    advancePercent,
+    advanceMinOrder: num(v.advanceMinOrder ?? 0),
     blockedDates: blockedDates.sort(),
     categories,
     pincodes,
@@ -100,6 +105,7 @@ export async function product(r, b, old = {}) {
       typeof v.isFeatured === 'boolean',
     'Check category, slug and images'
   );
+  const variants = productVariants(v.variants ?? []);
   for (const url of images) {
     if (/^\/images\/[a-f0-9]+\.(webp|jpeg)$/.test(url)) continue;
     check(
@@ -113,6 +119,7 @@ export async function product(r, b, old = {}) {
     stockQty: num(v.stockQty ?? 50),
     lowStockThreshold: num(v.lowStockThreshold ?? 5),
     trackStock: v.trackStock ?? true,
+    variants,
     name,
     category,
     slug,
@@ -126,6 +133,65 @@ export async function product(r, b, old = {}) {
     description: text(v.description, 1200),
     freshnessNote: text(v.freshnessNote ?? '', 300, false),
   };
+}
+// Optional product options. Each has a unique SKU and an explicit price; inactive ones stay listed.
+export function productVariants(rows) {
+  check(Array.isArray(rows) && rows.length <= 12, 'Up to 12 variants');
+  const seen = new Set();
+  return rows.map((x) => {
+    check(x && typeof x === 'object', 'Check variants');
+    const sku = text(x.sku, 40).toUpperCase();
+    check(/^[A-Z0-9-]{1,40}$/.test(sku) && !seen.has(sku), 'Each variant needs a unique SKU');
+    seen.add(sku);
+    check(
+      x.isActive === undefined || typeof x.isActive === 'boolean',
+      'Check variant availability'
+    );
+    return {
+      sku,
+      label: text(x.label, 40),
+      price: num(x.price, 1000000, 1),
+      isActive: x.isActive ?? true,
+    };
+  });
+}
+// Server-side price for one order line. A product with variants must be ordered by SKU.
+export function linePrice(p, sku) {
+  const variants = p.variants ?? [];
+  if (!variants.length) {
+    check(sku == null || sku === '', 'Catalog changed. Review your bag.', 409);
+    return { price: p.price };
+  }
+  const v = variants.find((x) => x.sku === sku && x.isActive);
+  check(v, 'Choose an available option for ' + p.name, 409);
+  return { price: v.price, variantSku: v.sku, variantLabel: v.label };
+}
+// Advance amount for an order total, or null when advance payment does not apply.
+export function advanceTerms(store, total) {
+  if (!store?.advancePaymentEnabled || total < (store.advanceMinOrder ?? 0)) return null;
+  const percent = store.advancePercent ?? 50;
+  const advanceAmount = Math.ceil((total * percent) / 100);
+  if (advanceAmount < 1 || advanceAmount >= total) return null;
+  return { percent, advanceAmount, balanceDue: total - advanceAmount };
+}
+// Money actually received for an order, for revenue figures.
+export function collected(o) {
+  if (o.orderStatus === 'cancelled') return 0;
+  if (o.paymentStatus === 'paid') return o.total;
+  if (o.paymentStatus === 'advance_paid') return o.advanceAmount ?? 0;
+  return 0;
+}
+export const settled = (o) => o.paymentStatus === 'paid' || o.paymentStatus === 'advance_paid';
+// Record the remaining balance of an advance order as collected offline.
+export function collectBalance(o, method, at) {
+  check(['cash', 'upi', 'bank_transfer'].includes(method), 'Select cash, UPI or bank transfer');
+  check(o.paymentStatus === 'advance_paid' && o.balanceDue > 0, 'No balance due', 409);
+  o.balanceCollected = o.balanceDue;
+  o.balanceDue = 0;
+  o.balanceMethod = method;
+  o.balanceCollectedAt = at;
+  o.paymentStatus = 'paid';
+  return o;
 }
 export function address(v) {
   check(v && typeof v === 'object');
@@ -202,8 +268,10 @@ export async function place(r, user, b, now, mode = 'disabled', admin = null) {
   for (const item of b.items) {
     check(typeof item?.productId === 'string' && /^[a-f0-9]{24}$/.test(item.productId));
     const p = await r.one('Product', { _id: item.productId, isActive: true });
+    check(p, 'Catalog changed. Review your bag.', 409);
+    const unit = linePrice(p, item.variantSku);
     check(
-      p && ((admin && item.price == null) || p.price === item.price),
+      (admin && item.price == null) || unit.price === item.price,
       'Catalog changed. Review your bag.',
       409
     );
@@ -216,11 +284,13 @@ export async function place(r, user, b, now, mode = 'disabled', admin = null) {
       check(p.stockQty >= qty, p.name + ' · only ' + p.stockQty + ' available', 409);
       await r.save('Product', { ...p, stockQty: p.stockQty - qty });
     }
-    subtotal += p.price * qty;
+    subtotal += unit.price * qty;
     items.push({
       productId: p._id,
       stockDeducted: p.trackStock,
-      price: p.price,
+      price: unit.price,
+      variantSku: unit.variantSku,
+      variantLabel: unit.variantLabel,
       name: p.name,
       qty,
       customNote: text(item.customNote ?? '', 300, false),
@@ -228,6 +298,15 @@ export async function place(r, user, b, now, mode = 'disabled', admin = null) {
   }
   const fee =
     admin && b.source === 'walkin' ? 0 : deliveryFee(store, deliveryAddress.pincode, subtotal);
+  const plan = b.paymentPlan ?? 'full';
+  check(['full', 'advance'].includes(plan), 'Invalid payment plan');
+  let terms = null;
+  if (plan === 'advance') {
+    check(b.paymentMode === 'RAZORPAY' && !admin, 'Advance payment is paid online', 400);
+    // Amounts come from server prices only; any client-sent amount is ignored.
+    terms = advanceTerms(store, subtotal + fee);
+    check(terms, 'Advance payment is not available for this order', 409);
+  }
   const order = await r.save('Order', {
     requestKey,
     fingerprint,
@@ -244,6 +323,8 @@ export async function place(r, user, b, now, mode = 'disabled', admin = null) {
     discount: 0,
     total: subtotal + fee,
     paymentMode: b.paymentMode,
+    ...(b.paymentMode === 'RAZORPAY' ? { paymentPlan: plan } : {}),
+    ...(terms ? { advanceAmount: terms.advanceAmount, balanceDue: terms.balanceDue } : {}),
     gatewayMode: b.paymentMode === 'RAZORPAY' ? mode : undefined,
     source: admin ? b.source : 'online',
     paymentMethod: admin ? b.paymentMethod : b.paymentMode === 'COD' ? 'cash' : 'razorpay',
@@ -276,7 +357,7 @@ export async function advance(r, u, order, b) {
   );
   check(
     order.paymentMode === 'COD' ||
-      (order.paymentStatus === 'paid' && b.orderStatus !== 'cancelled') ||
+      (settled(order) && b.orderStatus !== 'cancelled') ||
       (b.orderStatus === 'cancelled' && !order.razorpayOrderId),
     'Check payment or issue a refund first',
     409
@@ -297,8 +378,12 @@ export async function advance(r, u, order, b) {
     409
   );
   if (status === 'cancelled') {
-    check(order.paymentStatus !== 'paid', 'Refund the order first', 409);
+    check(!settled(order), 'Refund the order first', 409);
     await restoreStock(r, order);
+  }
+  if (status === 'delivered' && order.paymentStatus === 'advance_paid') {
+    check(b.cashCollected === true, 'Confirm the balance was collected');
+    collectBalance(order, b.balanceMethod ?? 'cash', new Date());
   }
   if (status === 'delivered' && order.paymentMode === 'COD' && order.paymentStatus !== 'paid') {
     check(b.cashCollected === true, 'Confirm cash collection');
@@ -339,7 +424,10 @@ export function publicOrder(o) {
     deliverySlot: o.deliverySlot,
     area: o.deliveryAddress.area,
     pincode: o.deliveryAddress.pincode,
-    items: o.items.map(({ name, qty }) => ({ name, qty })),
+    items: o.items.map(({ name, qty, variantLabel }) => ({ name, qty, variantLabel })),
+    paymentPlan: o.paymentPlan,
+    advanceAmount: o.advanceAmount,
+    balanceDue: o.balanceDue,
     total: o.total,
     paymentMode: o.paymentMode,
     paymentStatus: o.paymentStatus,
@@ -354,7 +442,7 @@ export function publicOrder(o) {
     updatedAt: o.updatedAt,
   };
 }
-const earning = (o) => o.paymentStatus === 'paid' && o.orderStatus !== 'cancelled';
+
 export function metrics(rows, now, products = []) {
   const date = today(now);
   const daily = rows.filter((o) => today(new Date(o.createdAt)) === date);
@@ -362,11 +450,14 @@ export function metrics(rows, now, products = []) {
   const open = rows.filter((o) => !['delivered', 'cancelled'].includes(o.orderStatus));
   return {
     todayOrders: daily.length,
-    todayRevenue: daily.filter(earning).reduce((a, b) => a + b.total, 0),
+    todayRevenue: daily.reduce((a, b) => a + collected(b), 0),
     pendingCrafting: count('placed', 'confirmed', 'crafting'),
     outForDelivery: count('out_for_delivery'),
     delivered: count('delivered'),
-    totalRevenue: rows.filter(earning).reduce((a, b) => a + b.total, 0),
+    totalRevenue: rows.reduce((a, b) => a + collected(b), 0),
+    balanceOutstanding: rows
+      .filter((o) => o.paymentStatus === 'advance_paid' && o.orderStatus !== 'cancelled')
+      .reduce((a, b) => a + (b.balanceDue ?? 0), 0),
     todayDeliveries: open.filter((o) => o.deliveryDate === date).length,
     upcomingDeliveries: open.filter((o) => o.deliveryDate > date).length,
     lowStockProducts: products.filter(

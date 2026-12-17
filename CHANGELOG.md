@@ -8,6 +8,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- Product options (variants): up to 12 per product, each with a label, an explicit price, a SKU and an on/off switch. Prices are checked on the server against the chosen SKU. Products without options behave as before. Stock stays per product.
+- Partial (advance) online payment: admin setting for on/off, percent (10–90, default 50) and minimum order. The server computes `advanceAmount` and `balanceDue`, charges only the advance through Razorpay and checks that amount on verify, webhook and refund. New payment status `advance_paid`, a **Mark Balance Collected** action (`POST /api/v1/admin/orders/:id/balance`), and the balance shown on the receipt, `/track`, admin orders, print slip and CSV exports.
 - Delivery zones with per-zone fees (`StoreSettings.zones`), a same-day order cutoff (`sameDayCutoff`, IST) and no-delivery dates (`blockedDates`), enforced by the API and shown in admin Settings. `GET /api/v1/serviceability` now returns the zone, its fee, the cutoff and blocked dates.
 - In-house rider assignment: `PATCH /api/v1/admin/orders/:id/rider` (name, phone, delivery notes). Self-delivery dispatch also accepts rider details.
 - Public order tracking by order number and checkout phone: `GET /api/v1/track` (rate limited, redacted view) and the `/track` page.
