@@ -190,6 +190,11 @@ test('Lavish D2C API lifecycle', async (t) => {
     pendingCrafting: 0,
     outForDelivery: 0,
     delivered: 1,
+    totalRevenue: 4998,
+    todayDeliveries: 0,
+    upcomingDeliveries: 0,
+    lowStockProducts: 0,
+    disabledProducts: 1,
   });
   assert.equal(
     (await req('admin/orders?status=delivered&date=' + order.deliveryDate, a)).length,

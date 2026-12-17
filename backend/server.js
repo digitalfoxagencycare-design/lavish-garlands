@@ -11,7 +11,19 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { database } from './db.js';
 import { seed } from './seed.js';
 import { check, hash, verify, text, photo } from './security.js';
-import { settings, place, advance, product, configure, metrics, audit } from './commerce.js';
+import {
+  settings,
+  place,
+  advance,
+  product,
+  configure,
+  metrics,
+  audit,
+  zoneFor,
+  rider,
+  publicOrder,
+} from './commerce.js';
+import { slots, steps } from './models.js';
 const safe = ({ _id, name, email, phone, role, addresses, isActive }) => ({
   _id,
   name,
@@ -196,10 +208,15 @@ export function appFor(
   });
   route('get', '/serviceability', null, async (r, u, b, id, q) => {
     const s = await settings(r);
+    const serviceable = typeof q.pincode === 'string' && s.pincodes.includes(q.pincode);
+    const area = serviceable ? zoneFor(s, q.pincode) : { zone: null, fee: s.deliveryFee };
     return {
-      serviceable: s.pincodes.includes(q.pincode),
-      deliveryFee: s.deliveryFee,
+      serviceable,
+      zone: area.zone,
+      deliveryFee: area.fee,
       freeDeliveryThreshold: s.freeDeliveryThreshold,
+      sameDayCutoff: s.sameDayCutoff || null,
+      blockedDates: s.blockedDates ?? [],
     };
   });
   route('post', '/orders', 'customer', (r, u, b) => place(r, u, b, clock(), paymentMode));
@@ -209,11 +226,34 @@ export function appFor(
     check(row, 'Not found', 404);
     return row;
   });
-  route('get', '/admin/dashboard', 'admin', async (r) => metrics(await r.find('Order'), clock()));
+  // Public order lookup: both the order number and the customer phone must match.
+  api.get('/track', authLimit(30), async (req, res) => {
+    const number = String(req.query.order ?? '')
+      .trim()
+      .toUpperCase();
+    const phone = String(req.query.phone ?? '')
+      .replace(/[ -]/g, '')
+      .replace(/^\+?91(?=\d{10}$)/, '');
+    check(/^LG-[A-Z0-9]{14}$/.test(number) && /^[6-9]\d{9}$/.test(phone), 'Check order and phone');
+    const row = await db.run((r) => r.one('Order', { orderNumber: number }));
+    check(row && row.customerPhone === phone, 'No order matches these details', 404);
+    res.json(publicOrder(row));
+  });
+  route('get', '/admin/dashboard', 'admin', async (r) =>
+    metrics(await r.find('Order'), clock(), await r.find('Product'))
+  );
   route('get', '/admin/orders', 'admin', async (r, u, b, id, q) => {
     const filter = {};
-    if (q.status) filter.orderStatus = text(q.status, 30);
+    const pickOne = (v, allowed, name) => {
+      check(allowed.includes(v), 'Unknown ' + name);
+      return v;
+    };
+    if (q.status) filter.orderStatus = pickOne(q.status, [...steps, 'cancelled'], 'status');
     if (q.date) filter.deliveryDate = text(q.date, 10);
+    if (q.payment)
+      filter.paymentStatus = pickOne(q.payment, ['pending', 'paid', 'refunded'], 'payment');
+    if (q.mode) filter.paymentMode = pickOne(q.mode, ['COD', 'RAZORPAY'], 'payment mode');
+    if (q.slot) filter.deliverySlot = pickOne(q.slot, slots, 'slot');
     if (q.customerId) {
       validId(q.customerId);
       const contact =
@@ -229,6 +269,24 @@ export function appFor(
     const row = await r.one('Order', { _id: id });
     check(row, 'Order not found', 404);
     return advance(r, u, row, b);
+  });
+  // Assign or update the in-house driver while an order is being prepared or delivered.
+  route('patch', '/admin/orders/:id/rider', 'admin', async (r, u, b, id) => {
+    const row = await r.one('Order', { _id: id });
+    check(row, 'Order not found', 404);
+    check(
+      ['confirmed', 'crafting', 'out_for_delivery'].includes(row.orderStatus) &&
+        (!row.courierMode || row.courierMode === 'self'),
+      'Rider details apply to in-house delivery before completion',
+      409
+    );
+    const updated = await r.save(
+      'Order',
+      { ...row, ...rider(b) },
+      { orderStatus: row.orderStatus }
+    );
+    await audit(r, u, 'order.rider', row.orderNumber, { riderName: updated.riderName });
+    return updated;
   });
   route('get', '/admin/customers', 'admin', async (r, u, b, id, q) => {
     // Only admin views consolidate by phone. Customer routes always require the signed-in ID.

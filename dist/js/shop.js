@@ -17,7 +17,7 @@ import {
   lines,
   formatAddress,
   courier,
-} from './client.js?v=20261214';
+} from './client.js?v=20261217';
 const drawer = el('#drawer'),
   panel = el('#panel'),
   message = el('#shop-message'),
@@ -164,9 +164,12 @@ function add(p, note = '') {
   cart();
 }
 const subtotal = () => bag.reduce((s, l) => s + l.qty * itemOf(l).price, 0);
+// Zone fee for the chosen PIN, else the flat fee (mirrors the API).
+const zoneFee = (code) =>
+  (store.zones || []).find((z) => z.pincodes.includes(code))?.fee ?? store.deliveryFee;
 function summary() {
   const sum = subtotal(),
-    fee = sum >= store.freeDeliveryThreshold ? 0 : store.deliveryFee;
+    fee = sum >= store.freeDeliveryThreshold ? 0 : zoneFee(pin);
   return (
     '<div class="lg-summary"><p>Flowers · ' +
     money(sum) +
@@ -352,6 +355,15 @@ function track(o) {
       o.paymentStatus +
       '</b>' +
       courier(o) +
+      (o.riderName && o.orderStatus === 'out_for_delivery'
+        ? '<p>Delivery partner · ' +
+          esc(o.riderName) +
+          (o.riderPhone ? ' · ' + esc(o.riderPhone) : '') +
+          '</p>'
+        : '') +
+      (o.failedPaymentId && o.paymentStatus === 'pending' && o.orderStatus === 'placed'
+        ? '<p class="lg-warn" role="alert">Your last payment attempt did not complete. You can retry the payment below.</p>'
+        : '') +
       (o.paymentMode === 'RAZORPAY' && o.orderStatus === 'placed' && gateway !== 'disabled'
         ? button('Continue payment', 'pay:' + o._id, 'lg-primary')
         : '') +
@@ -390,6 +402,15 @@ async function submit(f) {
       : Math.max(...bag.map((l) => itemOf(l).leadTimeHours));
   if (!(start >= Date.now() + hours * 3600000))
     throw Error('Please allow ' + hours + ' hours before the slot begins.');
+  if ((store.blockedDates || []).includes(date))
+    throw Error('We are not delivering on ' + date + '. Choose another date.');
+  const nowIst = new Date(Date.now() + 19800000).toISOString();
+  if (
+    store.sameDayCutoff &&
+    date === nowIst.slice(0, 10) &&
+    nowIst.slice(11, 16) >= store.sameDayCutoff
+  )
+    throw Error('Same-day orders close at ' + store.sameDayCutoff + ' IST. Choose a later date.');
   if (f.id === 'detail') return add(selected, b.note);
   const payload = {
     items: bag.map((l) => ({
@@ -554,7 +575,7 @@ panel.addEventListener('input', (e) => {
     el('#pin-result').textContent =
       v.length === 6
         ? store.pincodes.includes(v)
-          ? 'Delivery available'
+          ? 'Delivery available · ' + money(zoneFee(v))
           : 'Outside our delivery area'
         : '';
   }

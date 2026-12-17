@@ -4,6 +4,18 @@ All notable changes to the **Lavish Garlands — Floral Commerce Platform** are 
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- Delivery zones with per-zone fees (`StoreSettings.zones`), a same-day order cutoff (`sameDayCutoff`, IST) and no-delivery dates (`blockedDates`), enforced by the API and shown in admin Settings. `GET /api/v1/serviceability` now returns the zone, its fee, the cutoff and blocked dates.
+- In-house rider assignment: `PATCH /api/v1/admin/orders/:id/rider` (name, phone, delivery notes). Self-delivery dispatch also accepts rider details.
+- Public order tracking by order number and checkout phone: `GET /api/v1/track` (rate limited, redacted view) and the `/track` page.
+- Admin dashboard KPIs: total paid revenue, deliveries today, upcoming deliveries, low-stock and disabled products.
+- Admin order filters for payment status, payment mode and delivery slot. Customers CSV and daily revenue CSV exports. Rider and delivery fee columns in the orders CSV.
+- Storefront: zone fee in the bag summary and PIN check, cutoff and blocked-date validation, failed-payment retry notice, rider details while out for delivery.
+- `backend/admin-delivery.test.js`: admin auth protection, order status transitions, raw-body Razorpay webhook HMAC and idempotency, zones, cutoff, filters, rider and public tracking.
+
 ## [1.1.0] - 2026-12-13
 
 ### Added

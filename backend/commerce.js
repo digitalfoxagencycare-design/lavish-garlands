@@ -3,6 +3,32 @@ import { check, num, text } from './security.js';
 import { slots, steps } from './models.js';
 export const today = (d = new Date()) => new Date(+d + 19800000).toISOString().slice(0, 10);
 export const settings = (r) => r.one('StoreSettings', { key: 'store' });
+// Minutes since IST midnight for a Date.
+export const istMinutes = (d = new Date()) => {
+  const t = new Date(+d + 19800000);
+  return t.getUTCHours() * 60 + t.getUTCMinutes();
+};
+const clockTime = /^([01]\d|2[0-3]):[0-5]\d$/;
+// Zone fee for a PIN, falling back to the flat store fee.
+export function zoneFor(store, pincode) {
+  const zone = (store.zones ?? []).find((z) => z.pincodes.includes(pincode));
+  return zone ? { zone: zone.name, fee: zone.fee } : { zone: null, fee: store.deliveryFee };
+}
+export function deliveryFee(store, pincode, subtotal) {
+  return subtotal >= store.freeDeliveryThreshold ? 0 : zoneFor(store, pincode).fee;
+}
+// Customer-facing booking rules beyond PIN, slot and lead time.
+export function bookable(store, date, now) {
+  check(!(store.blockedDates ?? []).includes(date), 'We are not delivering on ' + date);
+  const cutoff = store.sameDayCutoff;
+  if (cutoff && date === today(now)) {
+    const [h, m] = cutoff.split(':').map(Number);
+    check(
+      istMinutes(now) < h * 60 + m,
+      'Same-day orders close at ' + cutoff + ' IST. Choose a later date.'
+    );
+  }
+}
 export function list(a, max = 80) {
   check(Array.isArray(a) && a.length <= max);
   return [...new Set(a.map((v) => text(v, 90)))];
@@ -21,8 +47,32 @@ export function configure(old, b) {
       /^91[6-9]\d{9}$/.test(v.whatsapp),
     'Check slots, categories, support number and Hyderabad PIN codes'
   );
+  check(Array.isArray(v.zones ?? []) && (v.zones ?? []).length <= 20, 'Up to 20 zones');
+  const seen = new Set();
+  const zones = (v.zones ?? []).map((z) => {
+    check(z && typeof z === 'object', 'Check delivery zones');
+    const zonePins = list(z.pincodes, 500);
+    check(
+      zonePins.length && zonePins.every((x) => pincodes.includes(x) && !seen.has(x)),
+      'Each zone PIN must be serviceable and belong to one zone'
+    );
+    zonePins.forEach((x) => seen.add(x));
+    return { name: text(z.name, 60), fee: num(z.fee, 100000), pincodes: zonePins };
+  });
+  const sameDayCutoff = text(v.sameDayCutoff ?? '', 5, false);
+  check(!sameDayCutoff || clockTime.test(sameDayCutoff), 'Use HH:MM for the same-day cutoff');
+  const blockedDates = list(v.blockedDates ?? [], 120);
+  check(
+    blockedDates.every(
+      (d) => /^\d{4}-\d{2}-\d{2}$/.test(d) && today(new Date(d + 'T00:00:00+05:30')) === d
+    ),
+    'Use YYYY-MM-DD for blocked dates'
+  );
   return {
     ...old,
+    zones,
+    sameDayCutoff,
+    blockedDates: blockedDates.sort(),
     categories,
     pincodes,
     deliverySlots,
@@ -137,6 +187,7 @@ export async function place(r, user, b, now, mode = 'disabled', admin = null) {
     'Delivery is unavailable at this PIN'
   );
   check(store.deliverySlots.includes(deliverySlot), 'Select an available slot');
+  if (!admin) bookable(store, deliveryDate, now);
   const start = Date.parse(
     deliveryDate + 'T' + ['06', '09', '13', '17'][slots.indexOf(deliverySlot)] + ':00:00+05:30'
   );
@@ -175,12 +226,8 @@ export async function place(r, user, b, now, mode = 'disabled', admin = null) {
       customNote: text(item.customNote ?? '', 300, false),
     });
   }
-  const deliveryFee =
-    admin && b.source === 'walkin'
-      ? 0
-      : subtotal >= store.freeDeliveryThreshold
-        ? 0
-        : store.deliveryFee;
+  const fee =
+    admin && b.source === 'walkin' ? 0 : deliveryFee(store, deliveryAddress.pincode, subtotal);
   const order = await r.save('Order', {
     requestKey,
     fingerprint,
@@ -193,9 +240,9 @@ export async function place(r, user, b, now, mode = 'disabled', admin = null) {
     deliverySlot,
     deliveryAddress,
     subtotal,
-    deliveryFee,
+    deliveryFee: fee,
     discount: 0,
-    total: subtotal + deliveryFee,
+    total: subtotal + fee,
     paymentMode: b.paymentMode,
     gatewayMode: b.paymentMode === 'RAZORPAY' ? mode : undefined,
     source: admin ? b.source : 'online',
@@ -261,21 +308,70 @@ export async function advance(r, u, order, b) {
   if (status === 'out_for_delivery') {
     order.courierPartner = 'self_delivery';
     order.courierTrackingId = text(b.courierTrackingId ?? '', 90, false);
+    Object.assign(order, rider(b));
   }
   const updated = await r.save('Order', { ...order, orderStatus: status }, { orderStatus: old });
   await audit(r, u, 'order.status', order.orderNumber, { old, status });
   return updated;
 }
-export function metrics(rows, now) {
-  const daily = rows.filter((o) => today(new Date(o.createdAt)) === today(now));
+// Driver details for in-house delivery. Missing fields keep their current values.
+export function rider(b) {
+  const out = {};
+  if (b.riderName != null) out.riderName = text(b.riderName, 80, false) || undefined;
+  if (b.riderPhone != null) {
+    const p = text(b.riderPhone, 20, false)
+      .replace(/[ -]/g, '')
+      .replace(/^\+?91(?=\d{10}$)/, '');
+    check(!p || /^[6-9]\d{9}$/.test(p), 'Enter a valid rider phone number');
+    out.riderPhone = p || undefined;
+  }
+  if (b.deliveryNotes != null) out.deliveryNotes = text(b.deliveryNotes, 300, false) || undefined;
+  return out;
+}
+// Customer-safe tracking view: no internal IDs, actors, full address or payment references.
+export function publicOrder(o) {
+  const live = o.orderStatus === 'out_for_delivery';
+  return {
+    orderNumber: o.orderNumber,
+    orderStatus: o.orderStatus,
+    statusHistory: o.statusHistory.map(({ status, at }) => ({ status, at })),
+    deliveryDate: o.deliveryDate,
+    deliverySlot: o.deliverySlot,
+    area: o.deliveryAddress.area,
+    pincode: o.deliveryAddress.pincode,
+    items: o.items.map(({ name, qty }) => ({ name, qty })),
+    total: o.total,
+    paymentMode: o.paymentMode,
+    paymentStatus: o.paymentStatus,
+    paymentRetry:
+      o.paymentMode === 'RAZORPAY' && o.paymentStatus === 'pending' && !!o.failedPaymentId,
+    courierPartner: o.courierPartner,
+    courierStatus: o.courierStatus,
+    courierTrackingUrl: o.courierTrackingUrl,
+    courierHistory: (o.courierHistory ?? []).map(({ status, at }) => ({ status, at })),
+    riderName: live ? o.riderName : undefined,
+    riderPhone: live ? o.riderPhone : undefined,
+    updatedAt: o.updatedAt,
+  };
+}
+const earning = (o) => o.paymentStatus === 'paid' && o.orderStatus !== 'cancelled';
+export function metrics(rows, now, products = []) {
+  const date = today(now);
+  const daily = rows.filter((o) => today(new Date(o.createdAt)) === date);
   const count = (...states) => rows.filter((o) => states.includes(o.orderStatus)).length;
+  const open = rows.filter((o) => !['delivered', 'cancelled'].includes(o.orderStatus));
   return {
     todayOrders: daily.length,
-    todayRevenue: daily
-      .filter((o) => o.paymentStatus === 'paid' && o.orderStatus !== 'cancelled')
-      .reduce((a, b) => a + b.total, 0),
+    todayRevenue: daily.filter(earning).reduce((a, b) => a + b.total, 0),
     pendingCrafting: count('placed', 'confirmed', 'crafting'),
     outForDelivery: count('out_for_delivery'),
     delivered: count('delivered'),
+    totalRevenue: rows.filter(earning).reduce((a, b) => a + b.total, 0),
+    todayDeliveries: open.filter((o) => o.deliveryDate === date).length,
+    upcomingDeliveries: open.filter((o) => o.deliveryDate > date).length,
+    lowStockProducts: products.filter(
+      (p) => p.isActive && p.trackStock && p.stockQty <= p.lowStockThreshold
+    ).length,
+    disabledProducts: products.filter((p) => !p.isActive).length,
   };
 }
