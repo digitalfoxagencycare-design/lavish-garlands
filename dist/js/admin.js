@@ -7,7 +7,8 @@ import {
   analytics,
   label,
   updateMessage,
-} from './operations.js?v=20261214';
+  downloadCsv,
+} from './operations.js?v=20261217';
 import {
   api,
   imageUrl,
@@ -27,7 +28,7 @@ import {
   lines,
   formatAddress,
   courier,
-} from './client.js?v=20261214';
+} from './client.js?v=20261217';
 const root = el('#workspace'),
   msg = el('#feedback-admin');
 const pages = ['Dashboard', 'Orders', 'Products', 'Inventory', 'Vendors', 'Customers', 'Settings'];
@@ -95,11 +96,26 @@ const payPill = (o) =>
           ? pill('Pending', 'gold')
           : pill('Pending', 'warn');
 const slots = ['Morning 6-9 AM', 'Midday 9 AM-1 PM', 'Afternoon 1-5 PM', 'Evening 5-9 PM'];
-const csv = (v) =>
+const csv = (v = '') =>
   v
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean);
+// One zone per line: "Name | fee | PIN, PIN".
+function parseZones(v = '') {
+  return v
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => {
+      const [name, fee, pins] = line.split('|').map((s) => s?.trim());
+      if (!name || !/^\d+$/.test(fee ?? '') || !pins)
+        throw Error('Write each zone as: Name | fee | PIN, PIN');
+      return { name, fee: +fee, pincodes: csv(pins) };
+    });
+}
+const zoneText = (zones = []) =>
+  zones.map((z) => z.name + ' | ' + z.fee + ' | ' + z.pincodes.join(', ')).join('\n');
 let page,
   config,
   products = [],
@@ -186,6 +202,25 @@ async function integrations(compact = false) {
       })
       .join('') +
     '</div></section>'
+  );
+}
+// In-house driver details. Saved before dispatch so "Self delivery" carries them.
+function riderForm(o) {
+  const editable =
+    ['confirmed', 'crafting', 'out_for_delivery'].includes(o.orderStatus) &&
+    (!o.courierMode || o.courierMode === 'self');
+  const info = [o.riderName, o.riderPhone].filter(Boolean).join(' · ');
+  if (!editable) return info ? '<p class="lg-rider">Rider · ' + esc(info) + '</p>' : '';
+  return (
+    '<details class="lg-rider"><summary>' +
+    (info ? 'Rider · ' + esc(info) : 'Assign rider') +
+    '</summary><form class="lg-form-grid" data-rider="' +
+    esc(o._id) +
+    '">' +
+    input('riderName', 'Rider name', o.riderName, 'maxlength="80"') +
+    input('riderPhone', 'Rider phone', o.riderPhone, 'inputmode="tel" maxlength="14"') +
+    input('deliveryNotes', 'Delivery notes', o.deliveryNotes, 'maxlength="300"') +
+    '<button class="lg-primary">Save rider</button></form></details>'
   );
 }
 function ridePanel(o) {
@@ -341,6 +376,7 @@ function orderCard(o) {
         )
       : '') +
     '</div>' +
+    riderForm(o) +
     ridePanel(o) +
     '</article>'
   );
@@ -439,6 +475,10 @@ const kpiIcons = {
   'Out for delivery':
     'M3 7h11v9H3zM14 10h4l3 3v3h-7M7 19a1.5 1.5 0 1 0 0-.1M17 19a1.5 1.5 0 1 0 0-.1',
   Delivered: 'M5 12l4 4 10-10',
+  'Total revenue': 'M4 19h16M6 16V9M11 16V5M16 16v-4',
+  'Deliveries today': 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4',
+  'Upcoming deliveries': 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4M9 15h6',
+  'Low stock · disabled': 'M12 4 2 20h20L12 4Zm0 6v5m0 3v.1',
 };
 const ops = operations({
   view,
@@ -473,6 +513,10 @@ async function view(p) {
           ['Pending crafting', d.pendingCrafting],
           ['Out for delivery', d.outForDelivery],
           ['Delivered', d.delivered],
+          ['Total revenue', money(d.totalRevenue ?? 0)],
+          ['Deliveries today', d.todayDeliveries ?? 0],
+          ['Upcoming deliveries', d.upcomingDeliveries ?? 0],
+          ['Low stock · disabled', (d.lowStockProducts ?? 0) + ' · ' + (d.disabledProducts ?? 0)],
         ]
           .map(
             ([k, v]) =>
@@ -530,6 +574,7 @@ async function view(p) {
       '<div class="lg-actions ops-actions">' +
         newOrder() +
         button('Export CSV', 'export') +
+        button('Revenue CSV', 'export-revenue') +
         '</div><form id="filter" class="lg-filter"><label>Status<select name="status"><option value="">Every status</option><option value="pending"' +
         (f.get('status') === 'pending' ? ' selected' : '') +
         '>Pending crafting</option>' +
@@ -545,6 +590,33 @@ async function view(p) {
               (x === f.get('source') ? 'selected' : '') +
               '>' +
               label(x) +
+              '</option>'
+          )
+          .join('') +
+        '</select></label>' +
+        '<label>Payment<select name="payment"><option value="">Any payment</option>' +
+        ['pending', 'paid', 'refunded']
+          .map(
+            (x) =>
+              '<option value="' +
+              x +
+              '"' +
+              (x === f.get('payment') ? ' selected' : '') +
+              '>' +
+              { pending: 'Awaiting payment', paid: 'Paid orders', refunded: 'Refunded orders' }[x] +
+              '</option>'
+          )
+          .join('') +
+        '</select></label><label>Slot<select name="slot"><option value="">Any slot</option>' +
+        slots
+          .map(
+            (x) =>
+              '<option value="' +
+              esc(x) +
+              '"' +
+              (x === f.get('slot') ? ' selected' : '') +
+              '>' +
+              esc(x) +
               '</option>'
           )
           .join('') +
@@ -607,7 +679,9 @@ async function view(p) {
         customerRows.filter((u) => u.count > 1).length +
         '</strong></div></div>' +
         (customerRows.length
-          ? '<div class="lg-toolbar"><input type="search" id="customer-search" aria-label="Search by name or phone" placeholder="Search by name or phone" autocomplete="off"></div>'
+          ? '<div class="lg-toolbar"><input type="search" id="customer-search" aria-label="Search by name or phone" placeholder="Search by name or phone" autocomplete="off">' +
+            button('Export CSV', 'export-customers') +
+            '</div>'
           : '') +
         '<div id="results">' +
         customerTable() +
@@ -635,6 +709,21 @@ async function view(p) {
         ) +
         input('pincodes', 'Serviceable PIN codes, comma separated', config.pincodes.join(', ')) +
         input('categories', 'Categories, comma separated', config.categories.join(', ')) +
+        '<label>Delivery zones · one per line: Name | fee | PIN, PIN<textarea name="zones" rows="4" placeholder="Ghatkesar | 49 | 501301">' +
+        esc(zoneText(config.zones)) +
+        '</textarea><small>PINs not in a zone use the flat delivery fee.</small></label>' +
+        input(
+          'sameDayCutoff',
+          'Same-day order cutoff (IST, blank = none)',
+          config.sameDayCutoff,
+          'type="time"'
+        ) +
+        input(
+          'blockedDates',
+          'No-delivery dates, comma separated (YYYY-MM-DD)',
+          (config.blockedDates || []).join(', '),
+          ''
+        ) +
         '<fieldset><legend>Delivery slots</legend>' +
         slots
           .map(
@@ -801,8 +890,18 @@ async function submit(f) {
     filters = '?' + new URLSearchParams(Object.entries(rest).filter(([, v]) => v));
     return view('Orders');
   }
+  if (f.dataset.rider) {
+    await api(
+      'admin/orders/' + f.dataset.rider + '/rider',
+      { riderName: b.riderName, riderPhone: b.riderPhone, deliveryNotes: b.deliveryNotes },
+      'PATCH'
+    );
+    await view(page === 'Dashboard' ? page : 'Orders');
+    msg.textContent = 'Rider saved';
+    return;
+  }
   if (f.id === 'settings') {
-    const { slot, ...fields } = b;
+    const { slot, zones, blockedDates, ...fields } = b;
     if (!slot) throw Error('Select a slot');
     config = await api(
       'admin/settings',
@@ -813,6 +912,9 @@ async function submit(f) {
         deliveryFee: +b.deliveryFee,
         freeDeliveryThreshold: +b.freeDeliveryThreshold,
         deliverySlots: new FormData(f).getAll('slot'),
+        zones: parseZones(zones),
+        blockedDates: csv(blockedDates),
+        sameDayCutoff: b.sameDayCutoff,
       },
       'PATCH'
     );
@@ -888,6 +990,18 @@ const onAction = (e) => {
       search = id;
       await view('Orders');
     }
+    if (op === 'export-customers')
+      return downloadCsv('customers', [
+        ['Name', 'Phone', 'Email', 'Orders', 'Total spent INR', 'Last order'],
+        ...customerRows.map((u) => [
+          u.name,
+          u.phone,
+          u.email,
+          u.count,
+          u.spent,
+          u.last ? day(u.last) : '',
+        ]),
+      ]);
     if (op === 'edit') edit(products.find((x) => x._id === id));
     if (op === 'toggle') {
       const path = 'admin/products/' + id;

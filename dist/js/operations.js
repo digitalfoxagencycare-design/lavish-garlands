@@ -8,7 +8,7 @@ import {
   formatAddress,
   title,
   lines,
-} from './client.js?v=20261214';
+} from './client.js?v=20261217';
 const names = {
   online: 'Online',
   whatsapp: 'WhatsApp',
@@ -122,12 +122,44 @@ export function updateMessage(o) {
     .filter(Boolean)
     .join('\n');
 }
-function exportCsv(orders) {
+// Spreadsheet-safe CSV download. Cells that start like a formula are neutralised.
+export function downloadCsv(name, data) {
   const cell = (value) => {
     let s = String(value ?? '');
     if (/^[\s\p{Cc}]*[=+@-]/u.test(s)) s = "'" + s;
     return '"' + s.replaceAll('"', '""') + '"';
   };
+  const csv = '\ufeff' + data.map((items) => items.map(cell).join(',')).join('\r\n');
+  const native = window.Capacitor?.Plugins?.OrderDocuments;
+  if (native) return native.saveCsv({ csv });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+  a.download = 'lavish-' + name + '-' + localDay() + '.csv';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+}
+// Paid revenue per order date (IST), excluding cancelled and refunded orders.
+export function revenueRows(orders) {
+  const days = new Map();
+  for (const o of orders) {
+    const d = new Date(o.createdAt).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+    const v = days.get(d) ?? { orders: 0, paid: 0, revenue: 0, cod: 0, online: 0 };
+    v.orders++;
+    if (o.paymentStatus === 'paid' && o.orderStatus !== 'cancelled') {
+      v.paid++;
+      v.revenue += o.total;
+      v[o.paymentMode === 'COD' ? 'cod' : 'online'] += o.total;
+    }
+    days.set(d, v);
+  }
+  return [
+    ['Date', 'Orders', 'Paid orders', 'Revenue INR', 'COD / offline INR', 'Online INR'],
+    ...[...days]
+      .sort(([a], [b]) => (a < b ? -1 : 1))
+      .map(([d, v]) => [d, v.orders, v.paid, v.revenue, v.cod, v.online]),
+  ];
+}
+function exportCsv(orders) {
   const data = [
     [
       'Order',
@@ -143,6 +175,8 @@ function exportCsv(orders) {
       'Payment',
       'Status',
       'Notes',
+      'Delivery fee INR',
+      'Rider',
     ],
     ...orders.map((o) => [
       o.orderNumber,
@@ -163,16 +197,11 @@ function exportCsv(orders) {
       o.paymentStatus,
       o.orderStatus,
       o.customNotes,
+      o.deliveryFee,
+      [o.riderName, o.riderPhone].filter(Boolean).join(' · '),
     ]),
   ];
-  const csv = '\ufeff' + data.map((items) => items.map(cell).join(',')).join('\r\n');
-  const native = window.Capacitor?.Plugins?.OrderDocuments;
-  if (native) return native.saveCsv({ csv });
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
-  a.download = 'lavish-orders-' + localDay() + '.csv';
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+  return downloadCsv('orders', data);
 }
 function printSlip(o) {
   document.getElementById('order-slip')?.remove();
@@ -480,6 +509,7 @@ export function operations({ view, run, shell, orders, visible, products, page, 
     const o = orders().find((x) => x._id === id);
     if (op === 'manual') return manual(() => run(openOrders));
     if (op === 'export') return exportCsv(visible());
+    if (op === 'export-revenue') return downloadCsv('revenue', revenueRows(orders()));
     if (op === 'print') return printSlip(o);
     if (op === 'payment')
       return openForm(

@@ -104,3 +104,50 @@
     padding: 20px;
   }
 }
+
+/* Order tracking */
+.track-form {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  align-items: end;
+}
+
+.track-form label {
+  display: grid;
+  gap: 6px;
+  font-weight: 600;
+}
+
+.track-form input {
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid #d8c3a0;
+  border-radius: 10px;
+  font: inherit;
+}
+
+#track-result {
+  display: block;
+  margin-top: 18px;
+}
+
+.track-steps {
+  display: grid;
+  gap: 8px;
+  padding-left: 20px;
+}
+
+.track-steps li {
+  opacity: 0.55;
+}
+
+.track-steps li.done {
+  opacity: 1;
+  font-weight: 600;
+}
+
+.track-steps small {
+  display: block;
+  font-weight: 400;
+}

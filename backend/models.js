@@ -95,6 +95,7 @@ const defs = {
     courierStatus: String,
     riderName: String,
     riderPhone: String,
+    deliveryNotes: String,
     courierHistory: [{ _id: false, status: str, at: Date }],
     razorpayOrderId: String,
     razorpayPaymentId: String,
@@ -149,6 +150,19 @@ const defs = {
     whatsapp: str,
     deliverySlots: [{ type: String, enum: slots }],
     categories: [String],
+    // Optional zone pricing. A PIN outside every zone uses the flat deliveryFee.
+    zones: [
+      {
+        _id: false,
+        name: str,
+        fee: number,
+        pincodes: [String],
+      },
+    ],
+    // Latest IST time (HH:MM) a same-day order is accepted. Empty disables the cutoff.
+    sameDayCutoff: String,
+    // IST dates (YYYY-MM-DD) with no deliveries, e.g. florist holidays.
+    blockedDates: [String],
   },
   Audit: {
     actorId: Schema.Types.ObjectId,

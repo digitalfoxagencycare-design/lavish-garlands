@@ -9,7 +9,7 @@
   "scripts": {
     "start": "node server.js",
     "seed": "node seed.js",
-    "test": "node --test test.js",
+    "test": "node --test test.js admin-delivery.test.js",
     "lint": "eslint ."
   },
   "dependencies": {

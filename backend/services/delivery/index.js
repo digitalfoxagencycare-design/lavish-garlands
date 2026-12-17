@@ -1,6 +1,6 @@
 import { randomUUID, timingSafeEqual, createHash } from 'node:crypto';
 import { check, text } from '../../security.js';
-import { audit, settings, restoreStock } from '../../commerce.js';
+import { audit, settings, restoreStock, rider } from '../../commerce.js';
 import { shiprocketQuick } from './shiprocketQuick.js';
 import { shadowfax } from './shadowfax.js';
 import { borzo } from './borzo.js';
@@ -141,6 +141,7 @@ export function delivery(api, { db, env: e, sandbox, order, post, guard }, mode)
     const k = body.provider;
     check(typeof k === 'string' && Object.hasOwn(names, k), 'Unknown courier');
     const self = k === 'self_delivery';
+    const driver = self ? rider(body) : {};
     const p = self ? { mode: 'self' } : providers[k];
     check(
       p.mode !== 'disabled' && (body.testRide === true) === (p.mode === 'sandbox'),
@@ -194,6 +195,7 @@ export function delivery(api, { db, env: e, sandbox, order, post, guard }, mode)
       await audit(r, user, 'dispatch.booked', o.orderNumber, { provider: k, id: ride.id });
       return r.save('Order', {
         ...o,
+        ...driver,
         orderStatus: 'out_for_delivery',
         dispatchPending: false,
         courierTrackingId: String(ride.id),
